@@ -25,21 +25,33 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 interface ClientConn {
-  ws: WebSocket;
+  id: string;
+  send: (msg: ServerMessage) => void;
+  isOpen: () => boolean;
   playerId: string | null;
   roomCode: string | null;
+  lastSeen: number;
+}
+
+interface HttpSession {
+  clientId: string;
+  conn: ClientConn;
+  sseRes: express.Response | null;
+  pendingMessages: ServerMessage[];
+  heartbeatTimer: ReturnType<typeof setInterval> | null;
 }
 
 interface RoomInstance {
   code: string;
   state: GameState;
-  clients: Map<string, WebSocket>; // playerId -> ws
+  clients: Map<string, ClientConn>; // playerId -> transport-agnostic connection
   voiceMembers: Map<string, VoiceRosterMember>; // playerId -> voice status
   botTimer: ReturnType<typeof setTimeout> | null;
   lastActivity: number;
 }
 
 const rooms = new Map<string, RoomInstance>();
+const httpSessions = new Map<string, HttpSession>();
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function generateRoomCode(): string {
@@ -57,41 +69,37 @@ function makePlayerId(): string {
   return `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function makeClientId(): string {
+  return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 function sanitizeName(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? '').replace(/\s+/g, ' ').trim().slice(0, 18);
   return cleaned.length > 0 ? cleaned : fallback;
 }
 
-function sendMsg(ws: WebSocket, msg: ServerMessage): void {
-  if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(msg));
+function broadcastMessage(room: RoomInstance, msg: ServerMessage): void {
+  room.lastActivity = Date.now();
+  for (const client of room.clients.values()) {
+    if (client.isOpen()) {
+      client.send(msg);
+    }
   }
 }
 
 function broadcastState(room: RoomInstance): void {
-  room.lastActivity = Date.now();
-  const payload = JSON.stringify({
+  broadcastMessage(room, {
     type: 'room:state',
     state: room.state,
-  } satisfies ServerMessage);
-  for (const ws of room.clients.values()) {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(payload);
-    }
-  }
+  });
 }
 
 function broadcastVoiceRoster(room: RoomInstance): void {
   const members = Array.from(room.voiceMembers.values());
-  const payload = JSON.stringify({
+  broadcastMessage(room, {
     type: 'rtc:roster',
     members,
-  } satisfies ServerMessage);
-  for (const ws of room.clients.values()) {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(payload);
-    }
-  }
+  });
 }
 
 function clearBotTimer(room: RoomInstance): void {
@@ -150,7 +158,6 @@ function removeClientFromRoom(conn: ClientConn): void {
 
   if (room.state.status === 'lobby') {
     const remaining = room.state.players.filter((p) => p.id !== leavingId);
-    // Re-assign host if needed
     if (!remaining.some((p) => p.isHost && !p.isBot)) {
       const nextHuman = remaining.find((p) => !p.isBot);
       if (nextHuman) nextHuman.isHost = true;
@@ -165,7 +172,6 @@ function removeClientFromRoom(conn: ClientConn): void {
       { targetPlayerCount: nextTarget },
     );
   } else {
-    // Mid-match disconnect: convert departed human cleanly into a Bot so friends can finish the game!
     room.state = {
       ...room.state,
       players: room.state.players.map((p) =>
@@ -190,23 +196,422 @@ function removeClientFromRoom(conn: ClientConn): void {
   broadcastState(room);
 }
 
-// Cleanup stale rooms every 5 minutes
+function getOrCreateHttpSession(requestedId?: string): HttpSession {
+  const existingId =
+    typeof requestedId === 'string' && requestedId.trim().length > 0
+      ? requestedId.trim().slice(0, 48)
+      : '';
+  if (existingId && httpSessions.has(existingId)) {
+    const sess = httpSessions.get(existingId)!;
+    sess.conn.lastSeen = Date.now();
+    return sess;
+  }
+
+  const clientId = existingId || makeClientId();
+  const session: HttpSession = {
+    clientId,
+    sseRes: null,
+    pendingMessages: [],
+    heartbeatTimer: null,
+    conn: {
+      id: clientId,
+      playerId: null,
+      roomCode: null,
+      lastSeen: Date.now(),
+      isOpen: () => true,
+      send: (msg: ServerMessage) => {
+        if (session.sseRes && !session.sseRes.writableEnded) {
+          try {
+            session.sseRes.write(`data: ${JSON.stringify(msg)}\n\n`);
+            return;
+          } catch {
+            // Fall through to queue if stream write fails
+          }
+        }
+        session.pendingMessages.push(msg);
+        if (session.pendingMessages.length > 100) {
+          session.pendingMessages.shift();
+        }
+      },
+    },
+  };
+  httpSessions.set(clientId, session);
+  return session;
+}
+
+function handleClientMessage(conn: ClientConn, msg: ClientMessage): void {
+  conn.lastSeen = Date.now();
+
+  if (msg.type === 'room:create') {
+    removeClientFromRoom(conn);
+    const code = generateRoomCode();
+    const playerId = makePlayerId();
+    const name = sanitizeName(msg.playerName, 'Anfitrión');
+    const targetCount = Math.max(2, Math.min(8, msg.targetPlayerCount ?? 4));
+    const mode = msg.boardArmsMode ?? 'auto';
+    const arms = resolveBoardArms(targetCount, mode);
+
+    const initial = createGameState({
+      roomCode: code,
+      targetPlayerCount: targetCount,
+      boardArmsMode: mode,
+      boardFinish: msg.boardFinish ?? 'birch',
+      status: 'lobby',
+      players: [
+        {
+          id: playerId,
+          name,
+          color: COLOR_ORDER[0],
+          armIndex: 0,
+          isBot: false,
+          isHost: true,
+          connected: true,
+          captures: 0,
+          finishedCount: 0,
+          finishOrder: null,
+        },
+      ],
+    });
+
+    const populated = changeLobbySettings(initial, {
+      targetPlayerCount: targetCount,
+      boardArmsMode: mode,
+    });
+
+    const room: RoomInstance = {
+      code,
+      state: { ...populated, boardArms: arms },
+      clients: new Map([[playerId, conn]]),
+      voiceMembers: new Map(),
+      botTimer: null,
+      lastActivity: Date.now(),
+    };
+    rooms.set(code, room);
+    conn.playerId = playerId;
+    conn.roomCode = code;
+
+    conn.send({
+      type: 'room:joined',
+      playerId,
+      state: room.state,
+      voiceMembers: [],
+    });
+    return;
+  }
+
+  if (msg.type === 'room:join') {
+    const code = (msg.roomCode ?? '').toUpperCase().trim();
+    const room = rooms.get(code);
+    if (!room) {
+      conn.send({
+        type: 'room:error',
+        message: `No se encontró la sala "${code}". Verifica el código.`,
+      });
+      return;
+    }
+    if (room.state.status !== 'lobby') {
+      conn.send({
+        type: 'room:error',
+        message: 'Esta partida ya comenzó. Pide al anfitrión crear una nueva sala.',
+      });
+      return;
+    }
+
+    const humansCount = room.state.players.filter((p) => !p.isBot).length;
+    if (humansCount >= 8) {
+      conn.send({
+        type: 'room:error',
+        message: 'La sala está llena (máximo 8 jugadores).',
+      });
+      return;
+    }
+
+    removeClientFromRoom(conn);
+    const playerId = makePlayerId();
+    const name = sanitizeName(msg.playerName, `Jugador ${humansCount + 1}`);
+
+    const nextPlayers = room.state.players.map((p) => ({ ...p }));
+    const botIdx = nextPlayers.findIndex((p) => p.isBot);
+    if (botIdx !== -1) {
+      nextPlayers[botIdx] = {
+        ...nextPlayers[botIdx],
+        id: playerId,
+        name,
+        isBot: false,
+        connected: true,
+      };
+    } else {
+      const used = new Set(nextPlayers.map((p) => p.color));
+      const color: MarbleColorId =
+        COLOR_ORDER.find((c) => !used.has(c)) ?? COLOR_ORDER[0];
+      nextPlayers.push({
+        id: playerId,
+        name,
+        color,
+        armIndex: 0,
+        isBot: false,
+        isHost: false,
+        connected: true,
+        captures: 0,
+        finishedCount: 0,
+        finishOrder: null,
+      });
+    }
+
+    const nextTarget = Math.max(room.state.targetPlayerCount, nextPlayers.length);
+    const nextArms = resolveBoardArms(nextTarget, room.state.boardArmsMode);
+    const synced = syncPlayerArms(nextPlayers, nextArms);
+    room.state = {
+      ...room.state,
+      targetPlayerCount: nextTarget,
+      boardArms: nextArms,
+      players: synced,
+      marbles: createMarblesForPlayers(synced),
+    };
+    room.clients.set(playerId, conn);
+    conn.playerId = playerId;
+    conn.roomCode = code;
+
+    conn.send({
+      type: 'room:joined',
+      playerId,
+      state: room.state,
+      voiceMembers: Array.from(room.voiceMembers.values()),
+    });
+    broadcastState(room);
+    return;
+  }
+
+  if (msg.type === 'room:leave') {
+    removeClientFromRoom(conn);
+    return;
+  }
+
+  // Remaining actions require an active room membership
+  if (!conn.roomCode || !conn.playerId) return;
+  const room = rooms.get(conn.roomCode);
+  if (!room) return;
+  const actor = room.state.players.find((p) => p.id === conn.playerId);
+  if (!actor) return;
+
+  if (msg.type === 'room:settings') {
+    if (!actor.isHost || room.state.status !== 'lobby') return;
+    room.state = changeLobbySettings(room.state, {
+      targetPlayerCount: msg.targetPlayerCount,
+      boardArmsMode: msg.boardArmsMode,
+      boardFinish: msg.boardFinish,
+      rules: msg.rules,
+    });
+    broadcastState(room);
+    return;
+  }
+
+  if (msg.type === 'room:pick_color') {
+    if (room.state.status !== 'lobby') return;
+    const desired = msg.color;
+    if (!COLOR_ORDER.includes(desired)) return;
+
+    const holder = room.state.players.find(
+      (p) => p.color === desired && p.id !== actor.id,
+    );
+    if (holder && !holder.isBot) {
+      conn.send({
+        type: 'room:error',
+        message: 'Ese color ya está elegido por otro jugador.',
+      });
+      return;
+    }
+
+    const oldColor = actor.color;
+    room.state = {
+      ...room.state,
+      players: room.state.players.map((p) => {
+        if (p.id === actor.id) return { ...p, color: desired };
+        if (holder && p.id === holder.id) return { ...p, color: oldColor };
+        return p;
+      }),
+    };
+    broadcastState(room);
+    return;
+  }
+
+  if (msg.type === 'room:start') {
+    if (!actor.isHost || room.state.status !== 'lobby') return;
+    const first = room.state.players[0];
+    room.state = {
+      ...room.state,
+      status: 'playing',
+      currentPlayerIndex: 0,
+      turnPhase: 'waiting_roll',
+      diceValue: 6,
+      diceRollSeq: 0,
+      consecutiveSixes: 0,
+      validMoves: [],
+      lastMove: null,
+      winnerId: null,
+      turnCount: 1,
+      marbles: createMarblesForPlayers(room.state.players),
+      players: room.state.players.map((p) => ({
+        ...p,
+        captures: 0,
+        finishedCount: 0,
+        finishOrder: null,
+      })),
+      statusMessage: `Turno de ${first?.name ?? 'Jugador 1'}`,
+    };
+    broadcastState(room);
+    scheduleBotIfNeeded(room);
+    return;
+  }
+
+  if (msg.type === 'room:restart') {
+    if (!actor.isHost) return;
+    clearBotTimer(room);
+    const first = room.state.players[0];
+    room.state = {
+      ...room.state,
+      status: 'playing',
+      currentPlayerIndex: 0,
+      turnPhase: 'waiting_roll',
+      diceValue: 6,
+      diceRollSeq: 0,
+      consecutiveSixes: 0,
+      validMoves: [],
+      lastMove: null,
+      winnerId: null,
+      turnCount: 1,
+      marbles: createMarblesForPlayers(room.state.players),
+      players: room.state.players.map((p) => ({
+        ...p,
+        captures: 0,
+        finishedCount: 0,
+        finishOrder: null,
+      })),
+      statusMessage: `Nueva partida · Turno de ${first?.name ?? 'Jugador 1'}`,
+    };
+    broadcastState(room);
+    scheduleBotIfNeeded(room);
+    return;
+  }
+
+  if (msg.type === 'game:roll') {
+    if (room.state.status !== 'playing' || room.state.turnPhase !== 'waiting_roll') {
+      return;
+    }
+    const active = room.state.players[room.state.currentPlayerIndex];
+    if (!active || active.id !== actor.id) return;
+
+    room.state = rollDiceInState(room.state);
+    broadcastState(room);
+    scheduleBotIfNeeded(room);
+    return;
+  }
+
+  if (msg.type === 'game:move') {
+    if (room.state.status !== 'playing' || room.state.turnPhase !== 'choosing_move') {
+      return;
+    }
+    const active = room.state.players[room.state.currentPlayerIndex];
+    if (!active || active.id !== actor.id) return;
+
+    room.state = applyMoveInState(room.state, msg.moveId);
+    broadcastState(room);
+    scheduleBotIfNeeded(room);
+    return;
+  }
+
+  // WebRTC Peer-to-Peer Voice Chat Signaling
+  if (msg.type === 'rtc:join') {
+    room.voiceMembers.set(actor.id, {
+      playerId: actor.id,
+      name: actor.name,
+      muted: false,
+    });
+    broadcastVoiceRoster(room);
+    return;
+  }
+
+  if (msg.type === 'rtc:leave') {
+    if (room.voiceMembers.delete(actor.id)) {
+      broadcastVoiceRoster(room);
+    }
+    return;
+  }
+
+  if (msg.type === 'rtc:mute') {
+    const existing = room.voiceMembers.get(actor.id);
+    if (existing) {
+      existing.muted = Boolean(msg.muted);
+      broadcastVoiceRoster(room);
+    }
+    return;
+  }
+
+  if (msg.type === 'rtc:offer') {
+    const targetConn = room.clients.get(msg.toPlayerId);
+    if (targetConn && targetConn.isOpen()) {
+      targetConn.send({
+        type: 'rtc:offer',
+        fromPlayerId: actor.id,
+        sdp: msg.sdp,
+      });
+    }
+    return;
+  }
+
+  if (msg.type === 'rtc:answer') {
+    const targetConn = room.clients.get(msg.toPlayerId);
+    if (targetConn && targetConn.isOpen()) {
+      targetConn.send({
+        type: 'rtc:answer',
+        fromPlayerId: actor.id,
+        sdp: msg.sdp,
+      });
+    }
+    return;
+  }
+
+  if (msg.type === 'rtc:ice') {
+    const targetConn = room.clients.get(msg.toPlayerId);
+    if (targetConn && targetConn.isOpen()) {
+      targetConn.send({
+        type: 'rtc:ice',
+        fromPlayerId: actor.id,
+        candidate: msg.candidate,
+      });
+    }
+    return;
+  }
+}
+
+// Cleanup stale rooms & idle HTTP sessions
 setInterval(() => {
-  const cutoff = Date.now() - 1000 * 60 * 45;
+  const now = Date.now();
+  const httpCutoff = now - 1000 * 60;
+  for (const [id, session] of httpSessions.entries()) {
+    const hasLiveSse = session.sseRes != null && !session.sseRes.writableEnded;
+    if (!hasLiveSse && session.conn.lastSeen < httpCutoff) {
+      if (session.heartbeatTimer) clearInterval(session.heartbeatTimer);
+      removeClientFromRoom(session.conn);
+      httpSessions.delete(id);
+    }
+  }
+
+  const roomCutoff = now - 1000 * 60 * 45;
   for (const [code, room] of rooms.entries()) {
-    if (room.clients.size === 0 || room.lastActivity < cutoff) {
+    if (room.clients.size === 0 || room.lastActivity < roomCutoff) {
       clearBotTimer(room);
       rooms.delete(code);
     }
   }
-}, 1000 * 60 * 5);
+}, 1000 * 30);
 
 async function startServer() {
   const app = express();
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
-  // Route only /ws upgrades to our game WebSocket server so Vite HMR upgrades pass through untouched
+  // Route only /ws upgrades to our game WebSocket server so Vite WS upgrades pass through untouched
   server.on('upgrade', (req, socket, head) => {
     const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
     if (pathname === '/ws') {
@@ -239,353 +644,128 @@ async function startServer() {
     });
   });
 
+  // --- HTTP + SSE Real-Time Transport Endpoints (Automatic fallback when proxies block WebSockets) ---
+  app.post('/api/rt/session', (req, res) => {
+    const requestedId =
+      typeof req.body?.clientId === 'string' ? req.body.clientId : undefined;
+    const session = getOrCreateHttpSession(requestedId);
+    res.json({ ok: true, clientId: session.clientId });
+  });
+
+  app.get('/api/rt/events', (req, res) => {
+    const clientId = String(req.query.clientId ?? '').trim();
+    if (!clientId) {
+      res.status(400).json({ error: 'clientId requerido' });
+      return;
+    }
+    const session = getOrCreateHttpSession(clientId);
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    if (session.heartbeatTimer) {
+      clearInterval(session.heartbeatTimer);
+    }
+    session.sseRes = res;
+    session.conn.lastSeen = Date.now();
+    res.write(': connected\n\n');
+
+    // Drain any queued messages immediately
+    while (session.pendingMessages.length > 0) {
+      const queued = session.pendingMessages.shift()!;
+      res.write(`data: ${JSON.stringify(queued)}\n\n`);
+    }
+
+    session.heartbeatTimer = setInterval(() => {
+      if (!res.writableEnded) {
+        session.conn.lastSeen = Date.now();
+        res.write(': ping\n\n');
+      }
+    }, 15000);
+
+    req.on('close', () => {
+      if (session.sseRes === res) {
+        session.sseRes = null;
+      }
+      if (session.heartbeatTimer) {
+        clearInterval(session.heartbeatTimer);
+        session.heartbeatTimer = null;
+      }
+    });
+  });
+
+  app.get('/api/rt/poll', (req, res) => {
+    const clientId = String(req.query.clientId ?? '').trim();
+    if (!clientId) {
+      res.status(400).json({ ok: false, messages: [] });
+      return;
+    }
+    const session = getOrCreateHttpSession(clientId);
+    session.conn.lastSeen = Date.now();
+    const messages = session.pendingMessages.splice(0, session.pendingMessages.length);
+    res.json({ ok: true, messages });
+  });
+
+  app.post('/api/rt/send', (req, res) => {
+    const clientId =
+      typeof req.body?.clientId === 'string' ? req.body.clientId.trim() : '';
+    const msg = req.body?.message as ClientMessage | undefined;
+    if (!clientId || !msg || typeof msg.type !== 'string') {
+      res.status(400).json({ ok: false, error: 'Solicitud inválida' });
+      return;
+    }
+    const session = getOrCreateHttpSession(clientId);
+    handleClientMessage(session.conn, msg);
+
+    // If SSE is not attached, return any immediate responses synchronously for <30ms UX!
+    const messages =
+      session.sseRes && !session.sseRes.writableEnded
+        ? []
+        : session.pendingMessages.splice(0, session.pendingMessages.length);
+    res.json({ ok: true, messages });
+  });
+
+  app.post('/api/rt/disconnect', (req, res) => {
+    const clientId =
+      typeof req.body?.clientId === 'string' ? req.body.clientId.trim() : '';
+    if (clientId) {
+      const session = httpSessions.get(clientId);
+      if (session) {
+        if (session.heartbeatTimer) clearInterval(session.heartbeatTimer);
+        removeClientFromRoom(session.conn);
+        httpSessions.delete(clientId);
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  // --- Native WebSocket Real-Time Transport ---
   wss.on('connection', (ws) => {
-    const conn: ClientConn = { ws, playerId: null, roomCode: null };
+    const conn: ClientConn = {
+      id: makeClientId(),
+      playerId: null,
+      roomCode: null,
+      lastSeen: Date.now(),
+      isOpen: () => ws.readyState === WebSocket.OPEN,
+      send: (msg: ServerMessage) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(msg));
+        }
+      },
+    };
 
     ws.on('message', (raw) => {
       let msg: ClientMessage;
       try {
         msg = JSON.parse(String(raw)) as ClientMessage;
       } catch {
-        sendMsg(ws, { type: 'room:error', message: 'Mensaje inválido' });
+        conn.send({ type: 'room:error', message: 'Mensaje inválido' });
         return;
       }
-
-      if (msg.type === 'room:create') {
-        removeClientFromRoom(conn);
-        const code = generateRoomCode();
-        const playerId = makePlayerId();
-        const name = sanitizeName(msg.playerName, 'Anfitrión');
-        const targetCount = Math.max(2, Math.min(8, msg.targetPlayerCount ?? 4));
-        const mode = msg.boardArmsMode ?? 'auto';
-        const arms = resolveBoardArms(targetCount, mode);
-
-        const initial = createGameState({
-          roomCode: code,
-          targetPlayerCount: targetCount,
-          boardArmsMode: mode,
-          boardFinish: msg.boardFinish ?? 'birch',
-          status: 'lobby',
-          players: [
-            {
-              id: playerId,
-              name,
-              color: COLOR_ORDER[0],
-              armIndex: 0,
-              isBot: false,
-              isHost: true,
-              connected: true,
-              captures: 0,
-              finishedCount: 0,
-              finishOrder: null,
-            },
-          ],
-        });
-
-        // Fill remaining target seats with Bots by default (friends replace Bots as they join!)
-        const populated = changeLobbySettings(initial, {
-          targetPlayerCount: targetCount,
-          boardArmsMode: mode,
-        });
-
-        const room: RoomInstance = {
-          code,
-          state: { ...populated, boardArms: arms },
-          clients: new Map([[playerId, ws]]),
-          voiceMembers: new Map(),
-          botTimer: null,
-          lastActivity: Date.now(),
-        };
-        rooms.set(code, room);
-        conn.playerId = playerId;
-        conn.roomCode = code;
-
-        sendMsg(ws, {
-          type: 'room:joined',
-          playerId,
-          state: room.state,
-          voiceMembers: [],
-        });
-        return;
-      }
-
-      if (msg.type === 'room:join') {
-        const code = String(msg.roomCode ?? '')
-          .toUpperCase()
-          .replace(/[^A-Z0-9]/g, '')
-          .trim();
-        if (code.length < 4) {
-          sendMsg(ws, {
-            type: 'room:error',
-            message: 'Ingresa un código de sala válido (5 caracteres).',
-          });
-          return;
-        }
-        const room = rooms.get(code);
-        if (!room) {
-          sendMsg(ws, {
-            type: 'room:error',
-            message: `No encontramos ninguna sala activa con el código ${code}.`,
-          });
-          return;
-        }
-        if (room.state.status !== 'lobby') {
-          sendMsg(ws, {
-            type: 'room:error',
-            message: 'Esta partida ya comenzó. Pide al anfitrión crear una nueva sala.',
-          });
-          return;
-        }
-
-        const humansCount = room.state.players.filter((p) => !p.isBot).length;
-        if (humansCount >= 8) {
-          sendMsg(ws, {
-            type: 'room:error',
-            message: 'La sala está llena (máximo 8 jugadores).',
-          });
-          return;
-        }
-
-        removeClientFromRoom(conn);
-        const playerId = makePlayerId();
-        const name = sanitizeName(msg.playerName, `Jugador ${humansCount + 1}`);
-
-        // Replace an existing Bot seat if available, otherwise expand player count
-        const nextPlayers = room.state.players.map((p) => ({ ...p }));
-        const botIdx = nextPlayers.findIndex((p) => p.isBot);
-        if (botIdx !== -1) {
-          nextPlayers[botIdx] = {
-            ...nextPlayers[botIdx],
-            id: playerId,
-            name,
-            isBot: false,
-            connected: true,
-          };
-        } else {
-          const used = new Set(nextPlayers.map((p) => p.color));
-          const color: MarbleColorId =
-            COLOR_ORDER.find((c) => !used.has(c)) ?? COLOR_ORDER[0];
-          nextPlayers.push({
-            id: playerId,
-            name,
-            color,
-            armIndex: 0,
-            isBot: false,
-            isHost: false,
-            connected: true,
-            captures: 0,
-            finishedCount: 0,
-            finishOrder: null,
-          });
-        }
-
-        const nextTarget = Math.max(room.state.targetPlayerCount, nextPlayers.length);
-        const nextArms = resolveBoardArms(nextTarget, room.state.boardArmsMode);
-        const synced = syncPlayerArms(nextPlayers, nextArms);
-        room.state = {
-          ...room.state,
-          targetPlayerCount: nextTarget,
-          boardArms: nextArms,
-          players: synced,
-          marbles: createMarblesForPlayers(synced),
-        };
-        room.clients.set(playerId, ws);
-        conn.playerId = playerId;
-        conn.roomCode = code;
-
-        sendMsg(ws, {
-          type: 'room:joined',
-          playerId,
-          state: room.state,
-          voiceMembers: Array.from(room.voiceMembers.values()),
-        });
-        broadcastState(room);
-        return;
-      }
-
-      if (msg.type === 'room:leave') {
-        removeClientFromRoom(conn);
-        return;
-      }
-
-      // All remaining actions require being in a room
-      if (!conn.roomCode || !conn.playerId) return;
-      const room = rooms.get(conn.roomCode);
-      if (!room) return;
-      const actor = room.state.players.find((p) => p.id === conn.playerId);
-      if (!actor) return;
-
-      if (msg.type === 'room:settings') {
-        if (!actor.isHost || room.state.status !== 'lobby') return;
-        room.state = changeLobbySettings(room.state, {
-          targetPlayerCount: msg.targetPlayerCount,
-          boardArmsMode: msg.boardArmsMode,
-          boardFinish: msg.boardFinish,
-          rules: msg.rules,
-        });
-        broadcastState(room);
-        return;
-      }
-
-      if (msg.type === 'room:pick_color') {
-        if (room.state.status !== 'lobby') return;
-        const targetColor = msg.color;
-        if (!COLOR_ORDER.includes(targetColor)) return;
-        const holder = room.state.players.find((p) => p.color === targetColor);
-        // Allow swapping with a bot or taking an unused color
-        if (holder && !holder.isBot && holder.id !== actor.id) return;
-        const oldColor = actor.color;
-        room.state = {
-          ...room.state,
-          players: room.state.players.map((p) => {
-            if (p.id === actor.id) return { ...p, color: targetColor };
-            if (holder && p.id === holder.id) return { ...p, color: oldColor };
-            return p;
-          }),
-        };
-        broadcastState(room);
-        return;
-      }
-
-      if (msg.type === 'room:start') {
-        if (!actor.isHost || room.state.status !== 'lobby') return;
-        if (room.state.players.length < 2) return;
-        const freshMarbles = createMarblesForPlayers(room.state.players);
-        const first = room.state.players[0];
-        room.state = {
-          ...room.state,
-          status: 'playing',
-          marbles: freshMarbles,
-          players: room.state.players.map((p) => ({
-            ...p,
-            captures: 0,
-            finishedCount: 0,
-            finishOrder: null,
-          })),
-          currentPlayerIndex: 0,
-          turnPhase: 'waiting_roll',
-          consecutiveSixes: 0,
-          validMoves: [],
-          lastMove: null,
-          winnerId: null,
-          turnCount: 1,
-          statusMessage: `Turno de ${first.name}`,
-        };
-        broadcastState(room);
-        scheduleBotIfNeeded(room);
-        return;
-      }
-
-      if (msg.type === 'room:restart') {
-        if (!actor.isHost) return;
-        clearBotTimer(room);
-        const freshMarbles = createMarblesForPlayers(room.state.players);
-        const first = room.state.players[0];
-        room.state = {
-          ...room.state,
-          status: 'playing',
-          marbles: freshMarbles,
-          players: room.state.players.map((p) => ({
-            ...p,
-            captures: 0,
-            finishedCount: 0,
-            finishOrder: null,
-          })),
-          currentPlayerIndex: 0,
-          turnPhase: 'waiting_roll',
-          consecutiveSixes: 0,
-          validMoves: [],
-          lastMove: null,
-          winnerId: null,
-          turnCount: 1,
-          statusMessage: `Nueva partida · Turno de ${first.name}`,
-        };
-        broadcastState(room);
-        scheduleBotIfNeeded(room);
-        return;
-      }
-
-      if (msg.type === 'game:roll') {
-        const active = room.state.players[room.state.currentPlayerIndex];
-        if (!active || active.id !== actor.id) return;
-        if (room.state.turnPhase !== 'waiting_roll') return;
-        room.state = rollDiceInState(room.state);
-        broadcastState(room);
-        scheduleBotIfNeeded(room);
-        return;
-      }
-
-      if (msg.type === 'game:move') {
-        const active = room.state.players[room.state.currentPlayerIndex];
-        if (!active || active.id !== actor.id) return;
-        if (room.state.turnPhase !== 'choosing_move') return;
-        room.state = applyMoveInState(room.state, msg.moveId);
-        broadcastState(room);
-        scheduleBotIfNeeded(room);
-        return;
-      }
-
-      // WebRTC Voice Chat Signaling
-      if (msg.type === 'rtc:join') {
-        room.voiceMembers.set(actor.id, {
-          playerId: actor.id,
-          name: actor.name,
-          muted: Boolean(msg.muted),
-        });
-        broadcastVoiceRoster(room);
-        return;
-      }
-
-      if (msg.type === 'rtc:leave') {
-        room.voiceMembers.delete(actor.id);
-        broadcastVoiceRoster(room);
-        return;
-      }
-
-      if (msg.type === 'rtc:mute') {
-        const entry = room.voiceMembers.get(actor.id);
-        if (entry) {
-          entry.muted = Boolean(msg.muted);
-          broadcastVoiceRoster(room);
-        }
-        return;
-      }
-
-      if (msg.type === 'rtc:offer') {
-        const targetWs = room.clients.get(msg.toPlayerId);
-        if (targetWs) {
-          sendMsg(targetWs, {
-            type: 'rtc:offer',
-            fromPlayerId: actor.id,
-            sdp: msg.sdp,
-          });
-        }
-        return;
-      }
-
-      if (msg.type === 'rtc:answer') {
-        const targetWs = room.clients.get(msg.toPlayerId);
-        if (targetWs) {
-          sendMsg(targetWs, {
-            type: 'rtc:answer',
-            fromPlayerId: actor.id,
-            sdp: msg.sdp,
-          });
-        }
-        return;
-      }
-
-      if (msg.type === 'rtc:ice') {
-        const targetWs = room.clients.get(msg.toPlayerId);
-        if (targetWs) {
-          sendMsg(targetWs, {
-            type: 'rtc:ice',
-            fromPlayerId: actor.id,
-            candidate: msg.candidate,
-          });
-        }
-        return;
-      }
+      handleClientMessage(conn, msg);
     });
 
     ws.on('close', () => {
