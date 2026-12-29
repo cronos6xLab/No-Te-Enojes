@@ -176,6 +176,11 @@ export function RoomLobby({
               type="button"
               onClick={onLeaveRoom}
               aria-label="Salir de la sala"
+              title={
+                isHost
+                  ? 'Volver al inicio (tu sala sigue guardada en Mis salas)'
+                  : 'Salir de la sala'
+              }
               className="w-9 h-9 rounded-lg border border-stone-300/80 bg-white text-stone-600 hover:text-stone-900 hover:bg-stone-100 flex items-center justify-center cursor-pointer"
             >
               <LogOut className="w-4 h-4" />

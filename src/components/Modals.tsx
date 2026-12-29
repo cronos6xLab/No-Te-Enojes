@@ -7,11 +7,13 @@ export function PauseModal({
   onRestart,
   onReturnTitle,
   canRestart,
+  isOnlineHost = false,
 }: {
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
   canRestart: boolean;
+  isOnlineHost?: boolean;
 }) {
   return (
     <div className="fixed inset-0 z-30 bg-stone-950/40 flex items-center justify-center p-4">
@@ -64,6 +66,11 @@ export function PauseModal({
           >
             Volver al inicio
           </button>
+          {isOnlineHost && (
+            <p className="text-[11px] text-center text-stone-500 leading-snug pt-0.5">
+              Tu sala seguirá guardada en Mis salas para volver cuando quieras.
+            </p>
+          )}
         </div>
       </div>
     </div>

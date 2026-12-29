@@ -407,9 +407,10 @@ service cloud.firestore {
           isLeaveRoomAction()
         );
 
-      // Sole remaining member may clean up room on leave
+      // Host may delete an access-code room from their saved rooms list (any lifecycle state)
       allow delete: if isValidRoomCode(roomCode) &&
-        existing().memberUids.size() == 1;
+        existing().roomCode == roomCode &&
+        isValidId(existing().hostUid);
 
       // ── /rooms/{roomCode}/voice/{memberUid} ──────────────────────────────
       match /voice/{memberUid} {

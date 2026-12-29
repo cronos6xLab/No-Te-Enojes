@@ -19,6 +19,14 @@ import type {
   MarbleColorId,
 } from './game/types';
 import { FirestoreMultiplayerClient } from './net/firestoreMultiplayer';
+import {
+  loadSavedHostRooms,
+  reconcileHydratedRooms,
+  removeHostRoom,
+  saveHostRooms,
+  syncHostRoomFromState,
+  type SavedHostRoom,
+} from './net/hostRooms';
 import { VoiceChatManager } from './net/voiceChat';
 import type { VoiceStatusSnapshot } from './net/voiceChat';
 import { BoardViewport } from './scene/BoardViewport';
@@ -82,10 +90,16 @@ export default function App() {
     useState<VoiceStatusSnapshot>(INITIAL_VOICE);
   const [hoveredMoveId, setHoveredMoveId] = useState<string | null>(null);
   const [selectedMarbleId, setSelectedMarbleId] = useState<string | null>(null);
+  const [savedRooms, setSavedRooms] = useState<SavedHostRoom[]>(() =>
+    loadSavedHostRooms(),
+  );
+  const [deletingRoomCode, setDeletingRoomCode] = useState<string | null>(null);
 
   const mpRef = useRef<FirestoreMultiplayerClient | null>(null);
   const voiceRef = useRef<VoiceChatManager | null>(null);
   const localBotTimerRef = useRef<number | null>(null);
+  const savedRoomsRef = useRef<SavedHostRoom[]>(savedRooms);
+  savedRoomsRef.current = savedRooms;
 
   // Reset transient move hover/selection whenever turn or roll changes
   useEffect(() => {
@@ -151,13 +165,24 @@ export default function App() {
           voiceRef.current?.setLocalPlayerId(msg.playerId);
           voiceRef.current?.setInitialRoster(msg.voiceMembers);
           setGameState(msg.state);
-          setScreen(msg.state.status === 'playing' ? 'playing' : 'lobby');
+          setScreen(msg.state.status === 'lobby' ? 'lobby' : 'playing');
           setPaused(false);
+          setSavedRooms((prev) => {
+            const next = syncHostRoomFromState(prev, msg.state, msg.playerId);
+            if (next !== prev) saveHostRooms(next);
+            return next;
+          });
         } else if (msg.type === 'room:state') {
           setGameState(msg.state);
           setScreen((prev) => {
             if (prev === 'title') return prev;
             return msg.state.status === 'lobby' ? 'lobby' : 'playing';
+          });
+          const seatId = mp.getSeatId();
+          setSavedRooms((prev) => {
+            const next = syncHostRoomFromState(prev, msg.state, seatId);
+            if (next !== prev) saveHostRooms(next);
+            return next;
           });
         } else if (msg.type === 'room:kicked') {
           voiceRef.current?.leaveVoice();
@@ -185,6 +210,36 @@ export default function App() {
     }
     return mpRef.current;
   }, []);
+
+  // Hydrate saved host rooms from Firestore whenever returning to Title screen
+  useEffect(() => {
+    if (screen !== 'title') return;
+    const current = savedRoomsRef.current;
+    if (current.length === 0) return;
+
+    let cancelled = false;
+    const codes = current.map((r) => r.roomCode);
+    const mp = ensureNetwork();
+    void mp
+      .connect()
+      .then(() => mp.fetchHostRoomsStatus(codes))
+      .then((liveByCode) => {
+        if (cancelled) return;
+        const seatId = mp.getSeatId();
+        setSavedRooms((prev) => {
+          const next = reconcileHydratedRooms(prev, liveByCode, seatId);
+          saveHostRooms(next);
+          return next;
+        });
+      })
+      .catch(() => {
+        // Keep cached list if offline/transient error
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [screen, ensureNetwork]);
 
   useEffect(() => {
     return () => {
@@ -297,6 +352,32 @@ export default function App() {
       }
     },
     [ensureNetwork, playerName],
+  );
+
+  const handleDeleteSavedRoom = useCallback(
+    async (code: string) => {
+      setRoomError(null);
+      setDeletingRoomCode(code);
+      try {
+        const mp = ensureNetwork();
+        await mp.connect();
+        const res = await mp.deleteCreatedRoom(code);
+        if (!res.deleted) {
+          setRoomError(res.error ?? 'No se pudo eliminar la sala.');
+          return;
+        }
+        setSavedRooms((prev) => {
+          const next = removeHostRoom(prev, code);
+          saveHostRooms(next);
+          return next;
+        });
+      } catch {
+        setRoomError('No se pudo eliminar la sala. Inténtalo de nuevo.');
+      } finally {
+        setDeletingRoomCode(null);
+      }
+    },
+    [ensureNetwork],
   );
 
   const handleLeaveToTitle = useCallback(() => {
@@ -424,7 +505,8 @@ export default function App() {
       if (inInput) return;
 
       if (screen === 'title') {
-        if (e.code === 'Space' || e.code === 'Enter') {
+        const inButton = target?.tagName === 'BUTTON';
+        if (!inButton && (e.code === 'Space' || e.code === 'Enter')) {
           e.preventDefault();
           handleQuickPlay();
         }
@@ -513,6 +595,9 @@ export default function App() {
           onQuickPlay={handleQuickPlay}
           onCreateOnlineRoom={handleCreateOnlineRoom}
           onJoinOnlineRoom={handleJoinOnlineRoom}
+          savedRooms={savedRooms}
+          deletingRoomCode={deletingRoomCode}
+          onDeleteSavedRoom={handleDeleteSavedRoom}
           errorMessage={roomError}
           connecting={connecting}
         />
@@ -569,6 +654,7 @@ export default function App() {
           onRestart={handleRestartMatch}
           onReturnTitle={handleLeaveToTitle}
           canRestart={canRestart}
+          isOnlineHost={isOnline && Boolean(localPlayer?.isHost)}
         />
       )}
 

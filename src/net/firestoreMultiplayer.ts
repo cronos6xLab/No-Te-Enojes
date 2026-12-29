@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   onSnapshot,
   query,
   runTransaction,
@@ -135,6 +136,87 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
 
   public async connect(): Promise<void> {
     this.seatId = getOrCreateClientSeatId();
+  }
+
+  public getSeatId(): string {
+    return this.seatId;
+  }
+
+  public async fetchHostRoomsStatus(
+    codes: string[],
+  ): Promise<Record<string, { state: GameState; hostUid: string } | null>> {
+    const unique = Array.from(
+      new Set(
+        codes
+          .map((c) => c.toUpperCase().replace(/[^A-Z0-9]/g, '').trim())
+          .filter((c) => /^[A-Z0-9]{5}$/.test(c)),
+      ),
+    ).slice(0, 12);
+
+    const out: Record<string, { state: GameState; hostUid: string } | null> = {};
+    await Promise.all(
+      unique.map(async (code) => {
+        try {
+          const snap = await getDoc(doc(db, 'rooms', code));
+          if (!snap.exists()) {
+            out[code] = null;
+            return;
+          }
+          const raw = snap.data();
+          out[code] = {
+            state: docToGameState(raw),
+            hostUid: String(raw.hostUid ?? ''),
+          };
+        } catch {
+          // Transient lookup failure -> leave key undefined so caller keeps cached entry
+        }
+      }),
+    );
+    return out;
+  }
+
+  public async deleteCreatedRoom(
+    roomCode: string,
+  ): Promise<{ deleted: boolean; error?: string }> {
+    const uid = this.requireUid();
+    const code = roomCode.toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
+    if (!/^[A-Z0-9]{5}$/.test(code)) {
+      return { deleted: false, error: 'Código de sala inválido.' };
+    }
+
+    const roomRef = doc(db, 'rooms', code);
+    const roomPath = `rooms/${code}`;
+    try {
+      const snap = await getDoc(roomRef);
+      if (!snap.exists()) {
+        if (this.activeRoomCode === code) {
+          this.disconnect();
+        }
+        return { deleted: true };
+      }
+      const raw = snap.data();
+      if (String(raw.hostUid ?? '') !== uid) {
+        return {
+          deleted: false,
+          error: 'Solo quien creó la sala puede eliminarla.',
+        };
+      }
+
+      // Clean up voice doc best-effort before deleting room
+      try {
+        await deleteDoc(doc(db, 'rooms', code, 'voice', uid));
+      } catch {
+        // Ignore if not in voice
+      }
+
+      await deleteDoc(roomRef);
+      if (this.activeRoomCode === code) {
+        this.disconnect();
+      }
+      return { deleted: true };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, roomPath);
+    }
   }
 
   public onMessage(handler: MessageHandler): () => void {
@@ -377,6 +459,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     const roomRef = doc(db, 'rooms', code);
     const roomPath = `rooms/${code}`;
     let joinedState: GameState;
+    let joinedHostUid = '';
 
     try {
       joinedState = await runTransaction(db, async (tx) => {
@@ -387,11 +470,12 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
 
         const raw = snap.data();
         const state = docToGameState(raw);
+        joinedHostUid = String(raw.hostUid ?? '');
         const memberUids = Array.isArray(raw.memberUids)
           ? (raw.memberUids as string[])
           : [];
 
-        // Rejoin if already seated in this room
+        // Rejoin if already seated in this room (works in lobby, playing, or finished!)
         if (memberUids.includes(uid)) {
           return state;
         }
@@ -471,6 +555,8 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
 
     this.activeRoomCode = code;
     this.latestState = joinedState;
+    this.lastConfirmedServerState = joinedState;
+    this.latestRoomMeta = { hostUid: joinedHostUid, status: joinedState.status };
     this.subscribeToRoom(code, uid);
 
     this.emit({
@@ -484,11 +570,14 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
   private async handleLeaveRoom(): Promise<void> {
     const code = this.activeRoomCode;
     const uid = this.seatId;
+    const wasHost = this.latestRoomMeta?.hostUid === uid;
     this.clearBotTimer();
     this.unsubscribeAll();
     this.activeRoomCode = null;
     this.latestRoomMeta = null;
     this.latestState = null;
+    this.lastConfirmedServerState = null;
+    this.inFlightOptimisticState = null;
 
     if (!code || !uid) return;
 
@@ -498,6 +587,10 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     } catch {
       // Ignore if not in voice
     }
+
+    // Room creator stays seated in the room so they can leave and re-enter anytime,
+    // or delete it explicitly from "Mis salas".
+    if (wasHost) return;
 
     const roomRef = doc(db, 'rooms', code);
     const roomPath = `rooms/${code}`;
@@ -1050,11 +1143,11 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
       doc(db, 'rooms', code),
       (snap) => {
         if (!snap.exists()) {
-          this.emit({
-            type: 'room:error',
-            message: 'La sala fue cerrada por los participantes.',
-          });
           this.disconnect();
+          this.emit({
+            type: 'room:kicked',
+            message: 'La sala fue eliminada por el anfitrión.',
+          });
           return;
         }
         const raw = snap.data();

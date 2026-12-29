@@ -31,10 +31,18 @@ export function getOrCreateClientSeatId(): string {
   if (typeof window === 'undefined') {
     return `p_${Math.random().toString(36).slice(2, 14)}`;
   }
+  const validId = (val: string | null): val is string =>
+    Boolean(val && /^[a-zA-Z0-9_-]{8,64}$/.test(val));
+
   try {
-    const existing = window.sessionStorage.getItem(CLIENT_ID_STORAGE_KEY);
-    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
-      return existing;
+    const fromLocal = window.localStorage.getItem(CLIENT_ID_STORAGE_KEY);
+    if (validId(fromLocal)) {
+      return fromLocal;
+    }
+    const fromSession = window.sessionStorage.getItem(CLIENT_ID_STORAGE_KEY);
+    if (validId(fromSession)) {
+      window.localStorage.setItem(CLIENT_ID_STORAGE_KEY, fromSession);
+      return fromSession;
     }
     const bytes = new Uint8Array(8);
     window.crypto?.getRandomValues?.(bytes);
@@ -43,10 +51,19 @@ export function getOrCreateClientSeatId(): string {
       .join('')
       .slice(0, 14);
     const fresh = `p_${suffix || Math.random().toString(36).slice(2, 14)}`;
+    window.localStorage.setItem(CLIENT_ID_STORAGE_KEY, fresh);
     window.sessionStorage.setItem(CLIENT_ID_STORAGE_KEY, fresh);
     return fresh;
   } catch {
-    return `p_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      const fromSession = window.sessionStorage.getItem(CLIENT_ID_STORAGE_KEY);
+      if (validId(fromSession)) return fromSession;
+      const fresh = `p_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+      window.sessionStorage.setItem(CLIENT_ID_STORAGE_KEY, fresh);
+      return fresh;
+    } catch {
+      return `p_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    }
   }
 }
 

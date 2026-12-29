@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ArrowRight, Play, Plus, Users } from 'lucide-react';
+import { ArrowRight, Play, Plus, Trash2, Users, X } from 'lucide-react';
 import type { BoardArms, BoardFinish } from '../game/types';
+import type { SavedHostRoom } from '../net/hostRooms';
 import { TitleEmblem } from './TitleEmblem';
 
 interface TitleScreenProps {
@@ -14,8 +15,21 @@ interface TitleScreenProps {
   onQuickPlay: () => void;
   onCreateOnlineRoom: () => void;
   onJoinOnlineRoom: (code: string) => void;
+  savedRooms: SavedHostRoom[];
+  deletingRoomCode: string | null;
+  onDeleteSavedRoom: (code: string) => void;
   errorMessage: string | null;
   connecting: boolean;
+}
+
+function formatRoomStatus(room: SavedHostRoom): string {
+  if (room.status === 'playing') {
+    return `En juego · T${room.turnCount}`;
+  }
+  if (room.status === 'finished') {
+    return 'Terminada';
+  }
+  return 'En espera';
 }
 
 export function TitleScreen({
@@ -29,12 +43,16 @@ export function TitleScreen({
   onQuickPlay,
   onCreateOnlineRoom,
   onJoinOnlineRoom,
+  savedRooms,
+  deletingRoomCode,
+  onDeleteSavedRoom,
   errorMessage,
   connecting,
 }: TitleScreenProps) {
   const [showJoin, setShowJoin] = useState(Boolean(initialJoinCode));
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [confirmDeleteCode, setConfirmDeleteCode] = useState<string | null>(null);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,7 +70,7 @@ export function TitleScreen({
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-end lg:justify-between p-3 sm:p-5 lg:p-8 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pb-8">
       <div className="w-full max-w-[440px] mx-auto lg:mx-0 lg:my-auto lg:max-w-[390px] pointer-events-auto">
-        <div className="bg-[#faf8f4]/95 backdrop-blur-xs border border-stone-900/12 rounded-2xl shadow-lg p-4 sm:p-6 lg:p-7 max-h-[60dvh] lg:max-h-[calc(100dvh-5rem)] overflow-y-auto thin-scroll">
+        <div className="bg-[#faf8f4]/95 backdrop-blur-xs border border-stone-900/12 rounded-2xl shadow-lg p-4 sm:p-6 lg:p-7 max-h-[68dvh] lg:max-h-[calc(100dvh-5rem)] overflow-y-auto thin-scroll">
           <TitleEmblem />
 
           <div className="mt-4 sm:mt-5">
@@ -162,6 +180,97 @@ export function TitleScreen({
             >
               {displayError}
             </p>
+          )}
+
+          {/* Host's Saved Rooms ("Mis salas") */}
+          {savedRooms.length > 0 && (
+            <section
+              aria-label="Mis salas creadas"
+              className="mt-4 pt-4 border-t border-stone-200/90 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold text-stone-800">
+                  Mis salas
+                </h2>
+                <span className="text-xs text-stone-500 tabular-nums">
+                  {savedRooms.length}{' '}
+                  {savedRooms.length === 1 ? 'guardada' : 'guardadas'}
+                </span>
+              </div>
+
+              <ul className="space-y-1.5 max-h-[168px] overflow-y-auto thin-scroll pr-0.5">
+                {savedRooms.map((room) => {
+                  const isConfirming = confirmDeleteCode === room.roomCode;
+                  const isDeleting = deletingRoomCode === room.roomCode;
+                  return (
+                    <li
+                      key={room.roomCode}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/85 border border-stone-200/90"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-mono text-sm font-semibold tracking-[0.14em] text-stone-900 tabular-nums leading-tight">
+                          {room.roomCode}
+                        </div>
+                        <p className="text-[11px] text-stone-500 truncate mt-0.5 tabular-nums">
+                          {formatRoomStatus(room)} · {room.boardArms}B ·{' '}
+                          {room.humanCount}/{room.targetPlayerCount}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isConfirming ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => {
+                                setConfirmDeleteCode(null);
+                                onDeleteSavedRoom(room.roomCode);
+                              }}
+                              aria-label={`Confirmar eliminar sala ${room.roomCode}`}
+                              className="h-8 px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            >
+                              {isDeleting ? '…' : 'Eliminar'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => setConfirmDeleteCode(null)}
+                              aria-label={`Cancelar eliminación de sala ${room.roomCode}`}
+                              className="w-8 h-8 rounded-lg border border-stone-300 bg-white text-stone-600 hover:bg-stone-100 flex items-center justify-center cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={connecting || isDeleting}
+                              onClick={() => onJoinOnlineRoom(room.roomCode)}
+                              aria-label={`Entrar a la sala ${room.roomCode}`}
+                              className="h-8 px-3 rounded-lg bg-stone-900 text-white text-xs font-semibold hover:bg-stone-800 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            >
+                              Entrar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={connecting || isDeleting}
+                              onClick={() => setConfirmDeleteCode(room.roomCode)}
+                              aria-label={`Eliminar sala ${room.roomCode}`}
+                              title={`Eliminar sala ${room.roomCode}`}
+                              className="w-8 h-8 rounded-lg border border-stone-200 bg-stone-50 text-stone-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 transition-colors flex items-center justify-center cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           )}
 
           {/* Minimalist live 3D board showcase switcher */}
