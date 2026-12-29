@@ -27,6 +27,7 @@ import {
   createGameState,
   createInitialPlayers,
   createMarblesForPlayers,
+  kickPlayerInState,
   rollDiceInState,
   syncPlayerArms,
 } from '../game/engine';
@@ -45,6 +46,7 @@ import type {
   ServerMessage,
   VoiceRosterMember,
 } from './protocol';
+import { shouldIgnoreStaleSnapshot } from './syncUtils';
 
 type MessageHandler = (msg: ServerMessage) => void;
 
@@ -120,10 +122,14 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
   private unsubVoice: Unsubscribe | null = null;
   private unsubSignals: Unsubscribe | null = null;
   private botTimer: number | null = null;
+  private botWatchdogTimer: number | null = null;
   private lastScheduledBotKey: string | null = null;
   private latestVoiceRoster: VoiceRosterMember[] = [];
   private latestRoomMeta: { hostUid: string; status: GameState['status'] } | null = null;
   private latestState: GameState | null = null;
+  private lastConfirmedServerState: GameState | null = null;
+  private inFlightOptimisticState: GameState | null = null;
+  private turnWriteQueue: Promise<void> = Promise.resolve();
 
   private seatId: string = getOrCreateClientSeatId();
 
@@ -154,6 +160,9 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     this.activeRoomCode = null;
     this.latestRoomMeta = null;
     this.latestState = null;
+    this.lastConfirmedServerState = null;
+    this.inFlightOptimisticState = null;
+    this.turnWriteQueue = Promise.resolve();
     this.latestVoiceRoster = [];
   }
 
@@ -161,6 +170,10 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     if (this.botTimer !== null) {
       clearTimeout(this.botTimer);
       this.botTimer = null;
+    }
+    if (this.botWatchdogTimer !== null) {
+      clearTimeout(this.botWatchdogTimer);
+      this.botWatchdogTimer = null;
     }
     this.lastScheduledBotKey = null;
   }
@@ -195,6 +208,9 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
           break;
         case 'room:pick_color':
           await this.handlePickColor(msg.color);
+          break;
+        case 'room:kick':
+          await this.handleKickPlayer(msg.playerId);
           break;
         case 'room:start':
           await this.handleStartMatch();
@@ -556,26 +572,27 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
   ): Promise<void> {
     const code = this.activeRoomCode;
     const uid = this.requireUid();
-    if (!code) return;
+    const current = this.latestState;
+    if (!code || !current || current.status !== 'lobby') return;
+    if (this.latestRoomMeta?.hostUid !== uid) return;
+
+    const next = changeLobbySettings(current, {
+      targetPlayerCount: msg.targetPlayerCount,
+      boardArmsMode: msg.boardArmsMode,
+      boardFinish: msg.boardFinish,
+      rules: msg.rules,
+    });
+
+    // Optimistic local emit so host sees 3D board & controls update instantaneously (0ms)
+    this.latestState = next;
+    this.emit({ type: 'room:state', state: next });
 
     const roomRef = doc(db, 'rooms', code);
     const roomPath = `rooms/${code}`;
-    try {
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(roomRef);
-        if (!snap.exists()) return;
-        const raw = snap.data();
-        if (raw.hostUid !== uid || raw.status !== 'lobby') return;
-
-        const current = docToGameState(raw);
-        const next = changeLobbySettings(current, {
-          targetPlayerCount: msg.targetPlayerCount,
-          boardArmsMode: msg.boardArmsMode,
-          boardFinish: msg.boardFinish,
-          rules: msg.rules,
-        });
-
-        tx.update(roomRef, {
+    const writeTask = async () => {
+      if (this.activeRoomCode !== code) return;
+      try {
+        await updateDoc(roomRef, {
           targetPlayerCount: next.targetPlayerCount,
           boardArmsMode: serializeBoardArmsMode(next.boardArmsMode),
           boardArms: next.boardArms,
@@ -586,10 +603,18 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
           statusMessage: next.statusMessage,
           updatedAt: serverTimestamp(),
         });
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, roomPath);
-    }
+      } catch (error) {
+        if (this.lastConfirmedServerState && this.latestState === next) {
+          this.latestState = this.lastConfirmedServerState;
+          this.emit({ type: 'room:state', state: this.lastConfirmedServerState });
+        }
+        handleFirestoreError(error, OperationType.UPDATE, roomPath);
+      }
+    };
+
+    const queued = this.turnWriteQueue.catch(() => {}).then(writeTask);
+    this.turnWriteQueue = queued;
+    await queued;
   }
 
   private async handlePickColor(color: MarbleColorId): Promise<void> {
@@ -630,41 +655,97 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     }
   }
 
-  private async handleStartMatch(): Promise<void> {
+  private async handleKickPlayer(targetPlayerId: string): Promise<void> {
     const code = this.activeRoomCode;
     const uid = this.requireUid();
-    if (!code) return;
+    if (!code || !targetPlayerId || targetPlayerId === uid) return;
 
     const roomRef = doc(db, 'rooms', code);
     const roomPath = `rooms/${code}`;
+    let kicked = false;
     try {
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(roomRef);
         if (!snap.exists()) return;
         const raw = snap.data();
-        if (raw.hostUid !== uid || raw.status !== 'lobby') return;
+        if (raw.hostUid !== uid) return;
+        if (raw.status !== 'lobby' && raw.status !== 'playing') return;
+
+        const memberUids = Array.isArray(raw.memberUids)
+          ? (raw.memberUids as string[])
+          : [];
+        if (!memberUids.includes(targetPlayerId)) return;
+
+        const remaining = memberUids.filter((id) => id !== targetPlayerId);
+        if (remaining.length === 0 || !remaining.includes(uid)) return;
 
         const current = docToGameState(raw);
-        const resetPlayers = syncPlayerArms(
-          current.players.map((p) => ({
-            ...p,
-            captures: 0,
-            finishedCount: 0,
-            finishOrder: null,
-          })),
-          current.boardArms,
-        );
-        const fresh = createGameState({
-          roomCode: current.roomCode,
-          targetPlayerCount: current.targetPlayerCount,
-          boardArmsMode: current.boardArmsMode,
-          boardFinish: current.boardFinish,
-          rules: current.rules,
-          players: resetPlayers,
-          status: 'playing',
-        });
+        const result = kickPlayerInState(current, targetPlayerId);
+        if (!result) return;
 
         tx.update(roomRef, {
+          hostUid: uid,
+          memberUids: remaining,
+          players: result.state.players,
+          marbles: result.state.marbles,
+          statusMessage: result.state.statusMessage,
+          updatedAt: serverTimestamp(),
+        });
+        kicked = true;
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, roomPath);
+    }
+
+    // Best-effort cleanup of any lingering voice presence doc left by a disconnected tab
+    if (kicked) {
+      try {
+        await deleteDoc(doc(db, 'rooms', code, 'voice', targetPlayerId));
+      } catch {
+        // Ignore if player was not in voice chat
+      }
+    }
+  }
+
+  private async handleStartMatch(): Promise<void> {
+    const code = this.activeRoomCode;
+    const uid = this.requireUid();
+    const current = this.latestState;
+    if (!code || !current || current.status !== 'lobby') return;
+    if (this.latestRoomMeta?.hostUid !== uid) return;
+
+    const resetPlayers = syncPlayerArms(
+      current.players.map((p) => ({
+        ...p,
+        captures: 0,
+        finishedCount: 0,
+        finishOrder: null,
+      })),
+      current.boardArms,
+    );
+    const fresh = createGameState({
+      roomCode: current.roomCode,
+      targetPlayerCount: current.targetPlayerCount,
+      boardArmsMode: current.boardArmsMode,
+      boardFinish: current.boardFinish,
+      rules: current.rules,
+      players: resetPlayers,
+      status: 'playing',
+    });
+
+    // Optimistic 0ms start & queued single-RTT commit so rapid Lobby setting -> Start never collides
+    this.inFlightOptimisticState = fresh;
+    this.latestState = fresh;
+    this.latestRoomMeta = { hostUid: uid, status: 'playing' };
+    this.emit({ type: 'room:state', state: fresh });
+    this.maybeScheduleHostBot(fresh, uid, uid);
+
+    const roomRef = doc(db, 'rooms', code);
+    const roomPath = `rooms/${code}`;
+    const writeTask = async () => {
+      if (this.activeRoomCode !== code) return;
+      try {
+        await updateDoc(roomRef, {
           status: 'playing',
           players: fresh.players,
           marbles: fresh.marbles,
@@ -680,10 +761,29 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
           statusMessage: fresh.statusMessage,
           updatedAt: serverTimestamp(),
         });
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, roomPath);
-    }
+      } catch (error) {
+        if (this.inFlightOptimisticState === fresh) {
+          this.inFlightOptimisticState = null;
+          if (this.lastConfirmedServerState) {
+            this.latestState = this.lastConfirmedServerState;
+            this.latestRoomMeta = {
+              hostUid: uid,
+              status: this.lastConfirmedServerState.status,
+            };
+            this.emit({ type: 'room:state', state: this.lastConfirmedServerState });
+          }
+        }
+        handleFirestoreError(error, OperationType.UPDATE, roomPath);
+      } finally {
+        if (this.inFlightOptimisticState === fresh) {
+          this.inFlightOptimisticState = null;
+        }
+      }
+    };
+
+    const queued = this.turnWriteQueue.catch(() => {}).then(writeTask);
+    this.turnWriteQueue = queued;
+    await queued;
   }
 
   private async handleRestartMatch(): Promise<void> {
@@ -754,33 +854,31 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     }
   }
 
-  private async handleRollDice(allowHostBot = false): Promise<void> {
+  private commitTurnUpdate(next: GameState): Promise<void> {
     const code = this.activeRoomCode;
-    const uid = this.requireUid();
-    if (!code) return;
+    if (!code) return Promise.resolve();
+
+    this.inFlightOptimisticState = next;
+    this.latestState = next;
+    if (this.latestRoomMeta) {
+      this.latestRoomMeta = { ...this.latestRoomMeta, status: next.status };
+    }
+
+    // Emit immediately for 0ms local responsiveness (die toss / marble hop starts instantly!)
+    this.emit({ type: 'room:state', state: next });
+
+    // Schedule next bot step right away if turn stayed on a bot
+    if (this.latestRoomMeta) {
+      this.maybeScheduleHostBot(next, this.latestRoomMeta.hostUid, this.seatId);
+    }
 
     const roomRef = doc(db, 'rooms', code);
     const roomPath = `rooms/${code}`;
-    try {
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(roomRef);
-        if (!snap.exists()) return;
-        const raw = snap.data();
-        if (raw.status !== 'playing') return;
-
-        const current = docToGameState(raw);
-        if (current.turnPhase !== 'waiting_roll') return;
-
-        const active = current.players[current.currentPlayerIndex];
-        if (!active) return;
-
-        const isMyTurn = active.id === uid;
-        const isHostDrivingBot =
-          allowHostBot && active.isBot && raw.hostUid === uid;
-        if (!isMyTurn && !isHostDrivingBot) return;
-
-        const next = rollDiceInState(current);
-        tx.update(roomRef, {
+    const writeTask = async () => {
+      if (this.activeRoomCode !== code) return;
+      try {
+        // Single-RTT serialized updateDoc eliminates 2-RTT transactions & contention retries
+        await updateDoc(roomRef, {
           status: next.status,
           players: next.players,
           marbles: next.marbles,
@@ -796,10 +894,47 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
           statusMessage: next.statusMessage,
           updatedAt: serverTimestamp(),
         });
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, roomPath);
-    }
+      } catch (error) {
+        if (this.inFlightOptimisticState === next) {
+          this.inFlightOptimisticState = null;
+          if (this.lastConfirmedServerState) {
+            this.latestState = this.lastConfirmedServerState;
+            this.emit({ type: 'room:state', state: this.lastConfirmedServerState });
+          }
+        }
+        handleFirestoreError(error, OperationType.UPDATE, roomPath);
+      } finally {
+        if (this.inFlightOptimisticState === next) {
+          this.inFlightOptimisticState = null;
+        }
+      }
+    };
+
+    // Serialize rapid roll->move writes in order without ever dropping fast user taps
+    const queued = this.turnWriteQueue.catch(() => {}).then(writeTask);
+    this.turnWriteQueue = queued;
+    return queued;
+  }
+
+  private async handleRollDice(allowHostBot = false): Promise<void> {
+    const code = this.activeRoomCode;
+    const uid = this.requireUid();
+    const current = this.latestState;
+    if (!code || !current) return;
+    if (current.status !== 'playing' || current.turnPhase !== 'waiting_roll') return;
+
+    const active = current.players[current.currentPlayerIndex];
+    if (!active) return;
+
+    const isMyTurn = active.id === uid;
+    const isHostDrivingBot =
+      allowHostBot && active.isBot && this.latestRoomMeta?.hostUid === uid;
+    if (!isMyTurn && !isHostDrivingBot) return;
+
+    const next = rollDiceInState(current);
+    if (next === current) return;
+
+    await this.commitTurnUpdate(next);
   }
 
   private async handleApplyMove(
@@ -808,55 +943,28 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
   ): Promise<void> {
     const code = this.activeRoomCode;
     const uid = this.requireUid();
-    if (!code) return;
+    const current = this.latestState;
+    if (!code || !current) return;
+    if (current.status !== 'playing' || current.turnPhase !== 'choosing_move') return;
 
-    const roomRef = doc(db, 'rooms', code);
-    const roomPath = `rooms/${code}`;
-    try {
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(roomRef);
-        if (!snap.exists()) return;
-        const raw = snap.data();
-        if (raw.status !== 'playing') return;
+    const active = current.players[current.currentPlayerIndex];
+    if (!active) return;
 
-        const current = docToGameState(raw);
-        if (current.turnPhase !== 'choosing_move') return;
+    const isMyTurn = active.id === uid;
+    const isHostDrivingBot =
+      allowHostBot && active.isBot && this.latestRoomMeta?.hostUid === uid;
+    if (!isMyTurn && !isHostDrivingBot) return;
 
-        const active = current.players[current.currentPlayerIndex];
-        if (!active) return;
+    const resolvedMoveId =
+      allowHostBot && !moveId
+        ? chooseBotMove(current)?.id ?? ''
+        : moveId;
+    if (!resolvedMoveId) return;
 
-        const isMyTurn = active.id === uid;
-        const isHostDrivingBot =
-          allowHostBot && active.isBot && raw.hostUid === uid;
-        if (!isMyTurn && !isHostDrivingBot) return;
+    const next = applyMoveInState(current, resolvedMoveId);
+    if (next === current) return;
 
-        const resolvedMoveId =
-          allowHostBot && !moveId
-            ? chooseBotMove(current)?.id ?? ''
-            : moveId;
-        if (!resolvedMoveId) return;
-
-        const next = applyMoveInState(current, resolvedMoveId);
-        tx.update(roomRef, {
-          status: next.status,
-          players: next.players,
-          marbles: next.marbles,
-          currentPlayerIndex: next.currentPlayerIndex,
-          turnPhase: next.turnPhase,
-          diceValue: next.diceValue,
-          diceRollSeq: next.diceRollSeq,
-          consecutiveSixes: next.consecutiveSixes,
-          validMoves: next.validMoves,
-          lastMove: next.lastMove,
-          winnerId: next.winnerId,
-          turnCount: next.turnCount,
-          statusMessage: next.statusMessage,
-          updatedAt: serverTimestamp(),
-        });
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, roomPath);
-    }
+    await this.commitTurnUpdate(next);
   }
 
   // ── WebRTC Voice Presence & Signaling via Firestore Subcollections ───────
@@ -950,8 +1058,31 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
           return;
         }
         const raw = snap.data();
+        const memberUids = Array.isArray(raw.memberUids)
+          ? (raw.memberUids as string[])
+          : [];
+        if (!memberUids.includes(uid)) {
+          this.disconnect();
+          this.emit({
+            type: 'room:kicked',
+            message: 'Fuiste expulsado de la sala por el anfitrión.',
+          });
+          return;
+        }
+
         const state = docToGameState(raw);
         const hostUid = String(raw.hostUid ?? '');
+        this.lastConfirmedServerState = state;
+
+        // Prevent backwards flicker if an older server snapshot arrives while our optimistic write is in flight
+        if (
+          this.inFlightOptimisticState &&
+          shouldIgnoreStaleSnapshot(state, this.inFlightOptimisticState)
+        ) {
+          return;
+        }
+        this.inFlightOptimisticState = null;
+
         this.latestState = state;
         this.latestRoomMeta = { hostUid, status: state.status };
 
@@ -1076,17 +1207,33 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     this.clearBotTimer();
     this.lastScheduledBotKey = stepKey;
 
+    const armWatchdog = () => {
+      if (this.botWatchdogTimer !== null) clearTimeout(this.botWatchdogTimer);
+      this.botWatchdogTimer = window.setTimeout(() => {
+        if (this.lastScheduledBotKey === stepKey && this.latestState) {
+          this.lastScheduledBotKey = null;
+          this.maybeScheduleHostBot(this.latestState, hostUid, localUid);
+        }
+      }, 2400);
+    };
+
     if (state.turnPhase === 'waiting_roll') {
       this.botTimer = window.setTimeout(() => {
-        void this.handleRollDice(true);
-      }, 760);
+        armWatchdog();
+        void this.handleRollDice(true).catch(() => {
+          this.lastScheduledBotKey = null;
+        });
+      }, 480);
     } else if (state.turnPhase === 'choosing_move') {
       this.botTimer = window.setTimeout(() => {
-        const pick = chooseBotMove(state);
+        const pick = chooseBotMove(this.latestState ?? state);
         if (pick) {
-          void this.handleApplyMove(pick.id, true);
+          armWatchdog();
+          void this.handleApplyMove(pick.id, true).catch(() => {
+            this.lastScheduledBotKey = null;
+          });
         }
-      }, 840);
+      }, 540);
     }
   }
 }

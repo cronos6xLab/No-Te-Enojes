@@ -17,6 +17,7 @@ import {
   getPlayerStartTrackIndex,
   getTrackLength,
   getValidMoves,
+  kickPlayerInState,
   rollDiceInState,
 } from './engine';
 import { HOLES_PER_ARM, MARBLES_PER_PLAYER } from './types';
@@ -307,4 +308,77 @@ test('lobby settings change updates board arms and player count cleanly', () => 
   const playing = rollDiceInState({ ...lobby, status: 'playing' }, 6);
   const pick = chooseBotMove(playing);
   assert.ok(pick);
+});
+
+test('kicking a non-host human replaces them with a Bot in lobby and mid-game without stalling turns', () => {
+  const lobby = createGameState({
+    roomCode: 'KICK1',
+    targetPlayerCount: 4,
+    status: 'lobby',
+  });
+  // Seat a second human player ("Primo") in slot 1
+  lobby.players[1] = {
+    ...lobby.players[1],
+    id: 'seat-primo',
+    name: 'Primo',
+    isBot: false,
+    isHost: false,
+  };
+  lobby.marbles = lobby.marbles.map((m) =>
+    m.playerId === 'bot-1' ? { ...m, playerId: 'seat-primo' } : m,
+  );
+
+  // Guardrails: cannot kick host or an existing bot
+  assert.equal(kickPlayerInState(lobby, lobby.players[0].id), null);
+  assert.equal(kickPlayerInState(lobby, lobby.players[2].id), null);
+
+  // Kick Primo in Lobby -> slot becomes Bot, host can now shrink room down to 2 players
+  const kickedLobby = kickPlayerInState(lobby, 'seat-primo', 'bot-kicked-primo');
+  assert.ok(kickedLobby);
+  assert.equal(kickedLobby.state.players[1].isBot, true);
+  assert.equal(kickedLobby.state.players[1].id, 'bot-kicked-primo');
+  assert.match(kickedLobby.state.statusMessage, /Primo fue expulsado/);
+  const shrunk = changeLobbySettings(kickedLobby.state, { targetPlayerCount: 2 });
+  assert.equal(shrunk.players.length, 2);
+
+  // Mid-game kick WHILE it is Primo's turn in choosing_move phase!
+  let activeMatch = createGameState({
+    roomCode: 'KICK2',
+    targetPlayerCount: 2,
+    status: 'playing',
+  });
+  activeMatch.players[1] = {
+    ...activeMatch.players[1],
+    id: 'seat-primo',
+    name: 'Primo',
+    isBot: false,
+    isHost: false,
+  };
+  activeMatch.marbles = activeMatch.marbles.map((m) =>
+    m.playerId === 'bot-1'
+      ? { ...m, id: `seat-primo-m${m.marbleIndex}`, playerId: 'seat-primo' }
+      : m,
+  );
+  // Advance to Primo's turn and roll a 6 so Primo is stuck in choosing_move
+  activeMatch = { ...activeMatch, currentPlayerIndex: 1 };
+  activeMatch = rollDiceInState(activeMatch, 6);
+  assert.equal(activeMatch.turnPhase, 'choosing_move');
+  assert.equal(activeMatch.validMoves.length, MARBLES_PER_PLAYER);
+
+  const kickedMidTurn = kickPlayerInState(
+    activeMatch,
+    'seat-primo',
+    'bot-kicked-mid',
+  );
+  assert.ok(kickedMidTurn);
+  assert.equal(kickedMidTurn.state.players[1].isBot, true);
+  assert.equal(kickedMidTurn.state.players[1].id, 'bot-kicked-mid');
+  // Replacement bot can immediately pick and apply the pending move cleanly!
+  const botPick = chooseBotMove(kickedMidTurn.state);
+  assert.ok(botPick);
+  const afterBotMove = applyMoveInState(kickedMidTurn.state, botPick.id);
+  assert.equal(afterBotMove.turnPhase, 'waiting_roll');
+  const movedMarble = afterBotMove.marbles.find((m) => m.id === botPick.marbleId)!;
+  assert.equal(movedMarble.playerId, 'bot-kicked-mid');
+  assert.equal(movedMarble.zone, 'track');
 });

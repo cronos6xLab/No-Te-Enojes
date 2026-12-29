@@ -159,6 +159,24 @@ export default function App() {
             if (prev === 'title') return prev;
             return msg.state.status === 'lobby' ? 'lobby' : 'playing';
           });
+        } else if (msg.type === 'room:kicked') {
+          voiceRef.current?.leaveVoice();
+          setConnecting(false);
+          setIsOnline(false);
+          setLocalPlayerId(null);
+          setPaused(false);
+          setShowRules(false);
+          setRoomError(msg.message);
+          setScreen('title');
+          setGameState((prev) =>
+            createGameState({
+              roomCode: 'LOCAL',
+              targetPlayerCount: prev.boardArms,
+              boardArmsMode: prev.boardArms,
+              boardFinish: prev.boardFinish,
+              status: 'lobby',
+            }),
+          );
         } else if (msg.type === 'room:error') {
           setConnecting(false);
           setRoomError(msg.message);
@@ -320,6 +338,14 @@ export default function App() {
     (color: MarbleColorId) => {
       if (!isOnline) return;
       mpRef.current?.send({ type: 'room:pick_color', color });
+    },
+    [isOnline],
+  );
+
+  const handleKickPlayer = useCallback(
+    (playerId: string) => {
+      if (!isOnline) return;
+      mpRef.current?.send({ type: 'room:kick', playerId });
     },
     [isOnline],
   );
@@ -499,6 +525,7 @@ export default function App() {
           voice={voiceSnapshot}
           onUpdateSettings={handleUpdateLobbySettings}
           onPickColor={handlePickColor}
+          onKickPlayer={handleKickPlayer}
           onStartGame={handleStartOnlineGame}
           onLeaveRoom={handleLeaveToTitle}
           onJoinVoice={() => voiceRef.current?.joinVoice()}
@@ -532,6 +559,7 @@ export default function App() {
           onLeaveVoice={() => voiceRef.current?.leaveVoice()}
           onToggleVoiceMute={() => voiceRef.current?.toggleMute()}
           onToggleVoiceDeafen={() => voiceRef.current?.toggleDeafen()}
+          onKickPlayer={handleKickPlayer}
         />
       )}
 

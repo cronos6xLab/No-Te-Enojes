@@ -69,7 +69,10 @@ interface TargetMarkerEntry {
   group: THREE.Group;
   hitMesh: THREE.Mesh;
   ringMesh: THREE.Mesh;
+  discMesh: THREE.Mesh;
   ghostMesh: THREE.Mesh;
+  tubeMesh: THREE.Mesh | null;
+  beadsGroup: THREE.Group | null;
   moveId: string;
   marbleId: string;
   baseScale: number;
@@ -175,16 +178,23 @@ export function BoardViewport({
     const camera = new THREE.PerspectiveCamera(38, width / height, 0.2, 220);
     camera.position.set(0, 17.5, 16.5);
 
+    const isCompactMobile = Math.min(width, height) < 768;
+    const useShadows = !isSoftwareGl && !isCompactMobile;
+
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(
+      isSoftwareGl
+        ? 1
+        : Math.min(window.devicePixelRatio, isCompactMobile ? 1.5 : 2),
+    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.98;
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = useShadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.cursor = 'grab';
     container.appendChild(renderer.domElement);
@@ -204,7 +214,7 @@ export function BoardViewport({
 
     const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.38);
     keyLight.position.set(11, 21, 12);
-    if (!isSoftwareGl) {
+    if (useShadows) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(1024, 1024);
       keyLight.shadow.camera.left = -15;
@@ -232,7 +242,7 @@ export function BoardViewport({
     });
     const tableMesh = new THREE.Mesh(tableGeo, tableMat);
     tableMesh.position.y = 0;
-    tableMesh.receiveShadow = !isSoftwareGl;
+    tableMesh.receiveShadow = useShadows;
     scene.add(tableMesh);
 
     // OrbitControls
@@ -299,6 +309,7 @@ export function BoardViewport({
     const targetEntries: TargetMarkerEntry[] = [];
     const targetHitMeshes: THREE.Mesh[] = [];
     const pathDisposables: Array<{ dispose: () => void }> = [];
+    let currentPreviewSig = '';
 
     const activeHops = new Map<string, ActiveHopAnim>();
     let activeDiceAnim: ActiveDiceAnim | null = null;
@@ -512,11 +523,14 @@ export function BoardViewport({
         d.dispose();
       }
       pathDisposables.length = 0;
+      currentPreviewSig = '';
     }
 
-    function rebuildMovePreviews(st: GameState) {
-      clearMovePreviews();
-
+    /**
+     * Zero-allocation hover/selection highlight pass: updates existing material opacity,
+     * emissive intensity, scale, and step-bead visibility in place without touching GPU buffers.
+     */
+    function updateMovePreviewHighlights(st: GameState) {
       const active = st.players[st.currentPlayerIndex];
       const isLocalTurn =
         st.status === 'playing' &&
@@ -531,7 +545,6 @@ export function BoardViewport({
         ? st.validMoves.find((m) => m.id === hovMoveId) ?? null
         : null;
 
-      // Update movable marble ring visibility & highlight color
       const movableMarbleIds = new Set(
         isLocalTurn ? st.validMoves.map((m) => m.marbleId) : [],
       );
@@ -543,27 +556,106 @@ export function BoardViewport({
             selMarbleId === mId || hoveredMove?.marbleId === mId;
           const isDimmed =
             (selMarbleId != null && selMarbleId !== mId) ||
-            (hoveredMove != null && hoveredMove.marbleId !== mId && selMarbleId == null);
-          vis.ring.material.opacity = isFocusedMarble ? 1.0 : isDimmed ? 0.38 : 0.88;
+            (hoveredMove != null &&
+              hoveredMove.marbleId !== mId &&
+              selMarbleId == null);
+          vis.ring.material.opacity = isFocusedMarble
+            ? 1.0
+            : isDimmed
+              ? 0.38
+              : 0.88;
           const ringScale = isFocusedMarble ? 1.24 : 1.0;
           vis.ring.scale.set(ringScale, ringScale, ringScale);
         }
       }
 
-      if (!isLocalTurn || st.validMoves.length === 0) return;
+      const hasFocus = Boolean(hoveredMove || selMarbleId);
+      for (const entry of targetEntries) {
+        const isFocused =
+          (hoveredMove != null && hoveredMove.id === entry.moveId) ||
+          (hoveredMove == null &&
+            selMarbleId != null &&
+            entry.marbleId === selMarbleId);
+
+        entry.baseScale = isFocused ? 1.18 : 1.0;
+        entry.ringMesh.scale.set(entry.baseScale, entry.baseScale, entry.baseScale);
+
+        if (entry.ringMesh.material instanceof THREE.MeshBasicMaterial) {
+          entry.ringMesh.material.opacity = isFocused
+            ? 0.98
+            : hasFocus
+              ? 0.36
+              : 0.88;
+        }
+        if (entry.discMesh.material instanceof THREE.MeshBasicMaterial) {
+          entry.discMesh.material.opacity = isFocused
+            ? 0.32
+            : hasFocus
+              ? 0.1
+              : 0.2;
+        }
+        if (entry.ghostMesh.material instanceof THREE.MeshStandardMaterial) {
+          entry.ghostMesh.material.emissiveIntensity = isFocused ? 0.45 : 0.22;
+          entry.ghostMesh.material.opacity = isFocused
+            ? 0.72
+            : hasFocus
+              ? 0.2
+              : 0.44;
+        }
+        if (
+          entry.tubeMesh &&
+          entry.tubeMesh.material instanceof THREE.MeshBasicMaterial
+        ) {
+          entry.tubeMesh.material.opacity = isFocused
+            ? 0.92
+            : hasFocus
+              ? 0.18
+              : 0.56;
+        }
+        if (entry.beadsGroup) {
+          entry.beadsGroup.visible = isFocused;
+        }
+      }
+    }
+
+    function rebuildMovePreviews(st: GameState) {
+      const active = st.players[st.currentPlayerIndex];
+      const isLocalTurn =
+        st.status === 'playing' &&
+        st.turnPhase === 'choosing_move' &&
+        active != null &&
+        !active.isBot &&
+        (localIdRef.current === null || active.id === localIdRef.current);
+
+      const selMarbleId = selectedMarbleRef.current;
+      const previewMoves =
+        isLocalTurn && st.validMoves.length > 0
+          ? getDistinctTacticalMoves(st.validMoves, selMarbleId)
+          : [];
+
+      const nextSig = isLocalTurn
+        ? `${st.boardArms}|${st.turnCount}|${st.diceRollSeq}|${st.lastMove?.seq ?? 0}|${active?.id ?? ''}|${selMarbleId ?? ''}|${previewMoves.map((m) => m.id).join(',')}`
+        : 'none';
+
+      // Fast path: if the set of displayed moves did NOT change, skip all GPU allocations!
+      if (nextSig === currentPreviewSig) {
+        updateMovePreviewHighlights(st);
+        return;
+      }
+
+      clearMovePreviews();
+      currentPreviewSig = nextSig;
+
+      if (!isLocalTurn || previewMoves.length === 0 || !active) {
+        updateMovePreviewHighlights(st);
+        return;
+      }
 
       const topY = getTopY();
       const marbleRadius = layout.dims.marbleRadius;
       const playerRingHex = MARBLE_PALETTE[active.color].ringHex;
 
-      // Determine which moves to display as beacons + 3D trajectory arcs
-      const previewMoves = getDistinctTacticalMoves(st.validMoves, selMarbleId);
-      const hasFocus = Boolean(hoveredMove || selMarbleId);
-
       for (const mv of previewMoves) {
-        const isFocused =
-          (hoveredMove != null && hoveredMove.id === mv.id) ||
-          (hoveredMove == null && selMarbleId != null && mv.marbleId === selMarbleId);
         const accentHex = getMoveAccentHex(mv, playerRingHex);
 
         // 1. Destination Beacon (outer halo + inner disc + translucent ghost marble + generous hit cylinder)
@@ -579,7 +671,7 @@ export function BoardViewport({
         const ringMat = new THREE.MeshBasicMaterial({
           color: accentHex,
           transparent: true,
-          opacity: isFocused ? 0.98 : hasFocus ? 0.36 : 0.88,
+          opacity: 0.88,
           depthWrite: false,
         });
         const ringMesh = new THREE.Mesh(targetRingGeo, ringMat);
@@ -589,7 +681,7 @@ export function BoardViewport({
         const discMat = new THREE.MeshBasicMaterial({
           color: accentHex,
           transparent: true,
-          opacity: isFocused ? 0.32 : hasFocus ? 0.1 : 0.2,
+          opacity: 0.2,
           depthWrite: false,
         });
         const discMesh = new THREE.Mesh(targetDiscGeo, discMat);
@@ -599,11 +691,11 @@ export function BoardViewport({
         const ghostMat = new THREE.MeshStandardMaterial({
           color: accentHex,
           emissive: accentHex,
-          emissiveIntensity: isFocused ? 0.45 : 0.22,
+          emissiveIntensity: 0.22,
           roughness: 0.25,
           metalness: 0.08,
           transparent: true,
-          opacity: isFocused ? 0.72 : hasFocus ? 0.2 : 0.44,
+          opacity: 0.44,
           depthWrite: false,
         });
         const ghostMesh = new THREE.Mesh(ghostSphereGeo, ghostMat);
@@ -622,19 +714,7 @@ export function BoardViewport({
         };
         beaconGroup.add(hitMesh);
 
-        const baseScale = isFocused ? 1.18 : 1.0;
-        ringMesh.scale.set(baseScale, baseScale, baseScale);
-
         targetsContainer.add(beaconGroup);
-        targetEntries.push({
-          group: beaconGroup,
-          hitMesh,
-          ringMesh,
-          ghostMesh,
-          moveId: mv.id,
-          marbleId: mv.marbleId,
-          baseScale,
-        });
         targetHitMeshes.push(hitMesh);
 
         // 2. Curved 3D Trajectory Arc from marble start through hop waypoints to destination
@@ -670,24 +750,27 @@ export function BoardViewport({
           curvePoints.push(new THREE.Vector3(b.x, topY + marbleRadius * 0.95, b.z));
         }
 
+        let tubeMesh: THREE.Mesh | null = null;
         if (curvePoints.length >= 2) {
           const curve = new THREE.CatmullRomCurve3(curvePoints);
-          const tubularSegments = Math.min(48, Math.max(14, waypointPts.length * 10));
-          const tubeRadius = isFocused ? 0.062 : 0.036;
-          const tubeGeo = new THREE.TubeGeometry(curve, tubularSegments, tubeRadius, 6, false);
+          const tubularSegments = Math.min(36, Math.max(12, waypointPts.length * 8));
+          const tubeGeo = new THREE.TubeGeometry(curve, tubularSegments, 0.044, 6, false);
           const tubeMat = new THREE.MeshBasicMaterial({
             color: accentHex,
             transparent: true,
-            opacity: isFocused ? 0.92 : hasFocus ? 0.18 : 0.56,
+            opacity: 0.56,
             depthWrite: false,
           });
           pathDisposables.push(tubeGeo, tubeMat);
-          const tubeMesh = new THREE.Mesh(tubeGeo, tubeMat);
+          tubeMesh = new THREE.Mesh(tubeGeo, tubeMat);
           pathsContainer.add(tubeMesh);
         }
 
-        // 3. Intermediate step beads along the focused move path so player can count exact steps
-        if (isFocused && waypointPts.length > 2) {
+        // 3. Intermediate step beads (created once, toggled cleanly on hover!)
+        let beadsGroup: THREE.Group | null = null;
+        if (waypointPts.length > 2) {
+          beadsGroup = new THREE.Group();
+          beadsGroup.visible = false;
           const beadMat = new THREE.MeshBasicMaterial({
             color: accentHex,
             transparent: true,
@@ -699,10 +782,26 @@ export function BoardViewport({
             const p = waypointPts[i];
             const bead = new THREE.Mesh(hopBeadGeo, beadMat);
             bead.position.set(p.x, topY + 0.12, p.z);
-            pathsContainer.add(bead);
+            beadsGroup.add(bead);
           }
+          pathsContainer.add(beadsGroup);
         }
+
+        targetEntries.push({
+          group: beaconGroup,
+          hitMesh,
+          ringMesh,
+          discMesh,
+          ghostMesh,
+          tubeMesh,
+          beadsGroup,
+          moveId: mv.id,
+          marbleId: mv.marbleId,
+          baseScale: 1.0,
+        });
       }
+
+      updateMovePreviewHighlights(st);
     }
 
     function syncMarblesAndAnimations() {
@@ -957,9 +1056,10 @@ export function BoardViewport({
     };
 
     const handlePointerMove = (ev: PointerEvent) => {
-      if (ev.buttons !== 0) return; // Don't raycast while dragging OrbitControls
+      // Never run hover raycasts on touch screens or while dragging OrbitControls
+      if (ev.pointerType === 'touch' || ev.buttons !== 0) return;
       const now = performance.now();
-      if (now - lastHoverCheckMs < 40) return;
+      if (now - lastHoverCheckMs < 48) return;
       lastHoverCheckMs = now;
 
       const hit = getInteractiveHit(ev.clientX, ev.clientY);
@@ -1054,11 +1154,19 @@ export function BoardViewport({
     });
     resizeObserver.observe(container);
 
-    // WebGL context safety
+    // WebGL context safety & background-tab CPU pause
     const onContextLost = (e: Event) => {
       e.preventDefault();
     };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && !disposed) {
+        lastFrameTime = performance.now();
+        requestRender();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     function stepAnimations(dt: number, elapsedSec: number): boolean {
       let needsAnotherFrame = false;
@@ -1272,7 +1380,7 @@ export function BoardViewport({
     }
 
     function requestRender() {
-      if (disposed) return;
+      if (disposed || document.hidden) return;
       if (renderBusy) {
         renderDirty = true;
         return;
@@ -1298,6 +1406,7 @@ export function BoardViewport({
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
 
       clearMovePreviews();
       if (currentBoardRig) currentBoardRig.dispose();

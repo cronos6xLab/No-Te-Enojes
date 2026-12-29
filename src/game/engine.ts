@@ -840,3 +840,71 @@ export function changeLobbySettings(
     marbles,
   };
 }
+
+export interface KickPlayerResult {
+  state: GameState;
+  kickedPlayer: PlayerState;
+  replacementBotId: string;
+}
+
+/**
+ * Replaces a non-host human player with a Bot in either Lobby or active Playing state.
+ * Preserves marble positions & IDs mid-game so pending validMoves remain valid and the
+ * host's Bot scheduler can seamlessly take over if the kicked player was on turn.
+ */
+export function kickPlayerInState(
+  state: GameState,
+  targetPlayerId: string,
+  replacementBotIdOverride?: string,
+): KickPlayerResult | null {
+  if (state.status !== 'lobby' && state.status !== 'playing') return null;
+
+  const targetIdx = state.players.findIndex((p) => p.id === targetPlayerId);
+  if (targetIdx === -1) return null;
+
+  const target = state.players[targetIdx];
+  if (target.isHost || target.isBot) return null;
+
+  const replacementBotId =
+    replacementBotIdOverride ??
+    `bot-kicked-${targetPlayerId.slice(0, 8)}-${Math.random().toString(36).slice(2, 6)}`;
+
+  const nextPlayers = state.players.map((p, idx) =>
+    idx === targetIdx
+      ? {
+          ...p,
+          id: replacementBotId,
+          name: `Bot ${idx + 1}`,
+          isBot: true,
+          isHost: false,
+          connected: true,
+        }
+      : p,
+  );
+
+  const nextMarbles =
+    state.status === 'lobby'
+      ? createMarblesForPlayers(nextPlayers)
+      : state.marbles.map((m) =>
+          m.playerId === targetPlayerId
+            ? { ...m, playerId: replacementBotId }
+            : m,
+        );
+
+  const statusMessage =
+    state.status === 'playing'
+      ? `${target.name} fue expulsado · Bot tomó su lugar`
+      : `${target.name} fue expulsado de la sala`;
+
+  return {
+    state: {
+      ...state,
+      players: nextPlayers,
+      marbles: nextMarbles,
+      statusMessage,
+    },
+    kickedPlayer: target,
+    replacementBotId,
+  };
+}
+

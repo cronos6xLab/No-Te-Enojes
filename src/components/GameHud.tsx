@@ -11,8 +11,11 @@ import {
   MicOff,
   Pause,
   PhoneOff,
+  Users,
+  UserX,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   getDistinctTacticalMoves,
@@ -47,6 +50,7 @@ interface GameHudProps {
   onLeaveVoice: () => void;
   onToggleVoiceMute: () => void;
   onToggleVoiceDeafen: () => void;
+  onKickPlayer: (playerId: string) => void;
 }
 
 function describeMove(move: MoveOption, gameState: GameState): string {
@@ -143,11 +147,21 @@ export function GameHud({
   onLeaveVoice,
   onToggleVoiceMute,
   onToggleVoiceDeafen,
+  onKickPlayer,
 }: GameHudProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [showVoicePopover, setShowVoicePopover] = useState(false);
+  const [showPlayersPopover, setShowPlayersPopover] = useState(false);
+  const [confirmKickId, setConfirmKickId] = useState<string | null>(null);
 
   const activePlayer = gameState.players[gameState.currentPlayerIndex];
+  const localPlayer = gameState.players.find((p) => p.id === localPlayerId);
+  const isHost = Boolean(localPlayer?.isHost);
+  const kickableHumans = isOnline && isHost
+    ? gameState.players.filter(
+        (p) => !p.isBot && !p.isHost && p.id !== localPlayerId,
+      )
+    : [];
   const activePalette = activePlayer
     ? MARBLE_PALETTE[activePlayer.color]
     : MARBLE_PALETTE.red;
@@ -260,6 +274,7 @@ export function GameHud({
               tabIndex={-1}
               onClick={(e) => {
                 e.currentTarget.blur();
+                setShowPlayersPopover(false);
                 setShowVoicePopover((v) => !v);
               }}
               aria-label="Controles de chat de voz"
@@ -281,6 +296,30 @@ export function GameHud({
               <span className="hidden sm:inline tabular-nums">
                 Voz{voice.members.length > 0 ? ` (${voice.members.length})` : ''}
               </span>
+            </button>
+          )}
+
+          {kickableHumans.length > 0 && (
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setShowVoicePopover(false);
+                setConfirmKickId(null);
+                setShowPlayersPopover((v) => !v);
+              }}
+              aria-label="Gestionar jugadores de la sala"
+              aria-expanded={showPlayersPopover}
+              title="Jugadores"
+              className={`w-9 h-9 sm:w-auto sm:h-10 sm:px-3 rounded-xl border shadow-sm transition-colors flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
+                showPlayersPopover
+                  ? 'bg-stone-900 border-stone-900 text-white'
+                  : 'bg-[#faf8f4]/95 border-stone-900/12 text-stone-700 hover:bg-white'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              <span className="hidden sm:inline">Jugadores</span>
             </button>
           )}
 
@@ -419,6 +458,79 @@ export function GameHud({
                   ))}
                 </ul>
               )}
+            </div>
+          )}
+
+          {/* Host-only Mid-Game Kick Popover */}
+          {kickableHumans.length > 0 && showPlayersPopover && (
+            <div className="fixed right-3.5 top-16 sm:absolute sm:right-0 sm:top-12 w-[min(300px,calc(100vw-28px))] bg-[#faf8f4] border border-stone-900/15 rounded-xl shadow-lg p-3.5 space-y-2.5 z-20">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-stone-900">
+                  Jugadores en línea
+                </span>
+                <span className="text-[11px] text-stone-500">
+                  Bot toma su lugar
+                </span>
+              </div>
+              <ul className="space-y-1.5">
+                {kickableHumans.map((p) => {
+                  const pal = MARBLE_PALETTE[p.color];
+                  const isConfirming = confirmKickId === p.id;
+                  return (
+                    <li
+                      key={p.id}
+                      className="flex items-center justify-between gap-2 py-1.5 px-2 rounded-lg bg-white border border-stone-200/80"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0 border border-stone-900/20"
+                          style={{ backgroundColor: pal.hex }}
+                          aria-hidden="true"
+                        />
+                        <span className="text-xs font-medium text-stone-900 truncate">
+                          {p.name}
+                        </span>
+                      </div>
+                      {isConfirming ? (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmKickId(null);
+                              onKickPlayer(p.id);
+                              if (kickableHumans.length <= 1) {
+                                setShowPlayersPopover(false);
+                              }
+                            }}
+                            aria-label={`Confirmar expulsión de ${p.name}`}
+                            className="h-7 px-2 rounded-md bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            Expulsar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmKickId(null)}
+                            aria-label={`Cancelar expulsión de ${p.name}`}
+                            className="w-7 h-7 rounded-md border border-stone-300 bg-white text-stone-600 hover:bg-stone-100 flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmKickId(p.id)}
+                          aria-label={`Expulsar a ${p.name}`}
+                          className="h-7 px-2 rounded-md border border-stone-200 bg-stone-50 text-stone-600 hover:text-red-700 hover:border-red-200 hover:bg-red-50 transition-colors flex items-center gap-1 text-[11px] font-medium cursor-pointer shrink-0 whitespace-nowrap"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                          Expulsar
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           )}
         </div>

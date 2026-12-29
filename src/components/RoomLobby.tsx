@@ -11,7 +11,9 @@ import {
   MicOff,
   PhoneOff,
   Play,
+  UserX,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { getAllowedBoardArms } from '../game/boardGeometry';
 import type {
@@ -35,6 +37,7 @@ interface RoomLobbyProps {
     rules?: Partial<GameRulesConfig>;
   }) => void;
   onPickColor: (color: MarbleColorId) => void;
+  onKickPlayer: (playerId: string) => void;
   onStartGame: () => void;
   onLeaveRoom: () => void;
   onJoinVoice: () => void;
@@ -49,6 +52,7 @@ export function RoomLobby({
   voice,
   onUpdateSettings,
   onPickColor,
+  onKickPlayer,
   onStartGame,
   onLeaveRoom,
   onJoinVoice,
@@ -59,6 +63,7 @@ export function RoomLobby({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [mobileMinimized, setMobileMinimized] = useState(false);
+  const [confirmKickId, setConfirmKickId] = useState<string | null>(null);
 
   const localPlayer = gameState.players.find((p) => p.id === localPlayerId);
   const isHost = Boolean(localPlayer?.isHost);
@@ -345,10 +350,12 @@ export function RoomLobby({
             {gameState.players.map((p) => {
               const pal = MARBLE_PALETTE[p.color];
               const isMe = p.id === localPlayerId;
+              const canKick = isHost && !isMe && !p.isBot && !p.isHost;
+              const isConfirming = confirmKickId === p.id;
               return (
                 <li
                   key={p.id}
-                  className="flex items-center justify-between py-1.5 px-2.5 rounded-lg bg-white/80 border border-stone-200/80"
+                  className="flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-lg bg-white/80 border border-stone-200/80"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span
@@ -360,11 +367,49 @@ export function RoomLobby({
                       {p.name}
                     </span>
                   </div>
-                  <span className="text-xs text-stone-500 whitespace-nowrap shrink-0">
-                    {pal.nameEs}
-                    {isMe ? ' · Tú' : p.isBot ? ' · Bot' : ''}
-                    {p.isHost ? ' · Anfitrión' : ''}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isConfirming && (
+                      <span className="text-xs text-stone-500 whitespace-nowrap">
+                        {pal.nameEs}
+                        {isMe ? ' · Tú' : p.isBot ? ' · Bot' : ''}
+                        {p.isHost ? ' · Anfitrión' : ''}
+                      </span>
+                    )}
+                    {canKick &&
+                      (isConfirming ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmKickId(null);
+                              onKickPlayer(p.id);
+                            }}
+                            aria-label={`Confirmar expulsión de ${p.name}`}
+                            className="h-7 px-2 rounded-md bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            Expulsar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmKickId(null)}
+                            aria-label={`Cancelar expulsión de ${p.name}`}
+                            className="w-7 h-7 rounded-md border border-stone-300 bg-white text-stone-600 hover:bg-stone-100 flex items-center justify-center cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmKickId(p.id)}
+                          aria-label={`Expulsar a ${p.name}`}
+                          title={`Expulsar a ${p.name}`}
+                          className="w-7 h-7 rounded-md border border-stone-200 bg-stone-50 text-stone-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 transition-colors flex items-center justify-center cursor-pointer"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                        </button>
+                      ))}
+                  </div>
                 </li>
               );
             })}

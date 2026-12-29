@@ -18,6 +18,7 @@ export type ClientMessage =
       rules?: Partial<GameRulesConfig>;
     }
   | { type: 'room:pick_color'; color: MarbleColorId }
+  | { type: 'room:kick'; playerId: string }
   | { type: 'room:start' }
   | { type: 'room:restart' }
   | { type: 'game:roll' }
@@ -38,6 +39,7 @@ export interface VoiceRosterMember {
 export type ServerMessage =
   | { type: 'room:joined'; playerId: string; state: GameState; voiceMembers: VoiceRosterMember[] }
   | { type: 'room:state'; state: GameState }
+  | { type: 'room:kicked'; message: string }
   | { type: 'room:error'; message: string }
   | { type: 'rtc:roster'; members: VoiceRosterMember[] }
   | { type: 'rtc:offer'; fromPlayerId: string; sdp: RTCSessionDescriptionInit }
