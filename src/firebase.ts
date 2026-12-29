@@ -1,20 +1,34 @@
 import { initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const firebaseApp = initializeApp(firebaseConfig);
 export const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(firebaseApp);
 
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+const CLIENT_ID_STORAGE_KEY = 'nte3d_seat_id';
+
+export function getOrCreateClientSeatId(): string {
+  if (typeof window === 'undefined') {
+    return `p_${Math.random().toString(36).slice(2, 14)}`;
+  }
+  try {
+    const existing = window.sessionStorage.getItem(CLIENT_ID_STORAGE_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+      return existing;
+    }
+    const bytes = new Uint8Array(8);
+    window.crypto?.getRandomValues?.(bytes);
+    const suffix = Array.from(bytes)
+      .map((b) => b.toString(36).padStart(2, '0'))
+      .join('')
+      .slice(0, 14);
+    const fresh = `p_${suffix || Math.random().toString(36).slice(2, 14)}`;
+    window.sessionStorage.setItem(CLIENT_ID_STORAGE_KEY, fresh);
+    return fresh;
+  } catch {
+    return `p_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -50,31 +64,18 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
+      userId: getOrCreateClientSeatId(),
+      email: null,
+      emailVerified: null,
+      isAnonymous: true,
+      tenantId: null,
+      providerInfo: [],
     },
     operationType,
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
-}
-
-export async function signInWithGoogle(): Promise<User> {
-  const credential = await signInWithPopup(auth, googleProvider);
-  return credential.user;
-}
-
-export async function signOutUser(): Promise<void> {
-  await signOut(auth);
 }
 
 async function testConnection(): Promise<void> {

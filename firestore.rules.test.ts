@@ -192,7 +192,7 @@ test('firestore.rules enforces all 12 Dirty Dozen security invariants statically
   assert.equal(DIRTY_DOZEN_CASES.length, 12);
   assert.match(rules, /rules_version\s*=\s*'2';/);
   assert.match(rules, /match\s*\/\{document=\*\*\}\s*\{\s*allow\s+read,\s*write:\s*if\s+false;\s*\}/);
-  assert.match(rules, /request\.auth\.token\.email_verified\s*==\s*true/);
+  assert.match(rules, /isValidRoomCode\(roomCode\)/);
   assert.match(rules, /allow\s+list:\s*if\s+false;/);
   assert.match(rules, /hasOnly\(/);
   assert.match(rules, /hasAll\(/);
@@ -200,5 +200,5 @@ test('firestore.rules enforces all 12 Dirty Dozen security invariants statically
   assert.match(rules, /request\.time/);
   assert.match(rules, /\/databases\/\$\(database\)\/documents\/rooms\/\$\(roomCode\)/);
   assert.match(rules, /get\(roomPath\(roomCode\)\)/);
-  assert.match(rules, /existing\(\)\.toUid\s*==\s*request\.auth\.uid|resource\.data\.toUid\s*==\s*request\.auth\.uid/);
+  assert.match(rules, /isSeatInRoom\(roomCode,/);
 });

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Headphones,
   Link2,
@@ -56,6 +58,7 @@ export function RoomLobby({
 }: RoomLobbyProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [mobileMinimized, setMobileMinimized] = useState(false);
 
   const localPlayer = gameState.players.find((p) => p.id === localPlayerId);
   const isHost = Boolean(localPlayer?.isHost);
@@ -82,72 +85,105 @@ export function RoomLobby({
   );
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex items-center p-4 sm:p-6">
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-end lg:justify-center items-center lg:items-start p-3 sm:p-5 lg:p-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pb-6">
       <aside
         aria-label="Configuración de sala"
-        className="w-full max-w-[420px] max-h-[calc(100vh-2rem)] overflow-y-auto thin-scroll pointer-events-auto bg-[#faf8f4]/96 border border-stone-900/12 rounded-2xl shadow-lg p-5 sm:p-6 flex flex-col gap-5"
+        className={`w-full max-w-[460px] lg:max-w-[420px] pointer-events-auto bg-[#faf8f4]/96 backdrop-blur-xs border border-stone-900/12 rounded-2xl shadow-lg p-4 sm:p-5 lg:p-6 flex flex-col gap-3.5 sm:gap-4 transition-all ${
+          mobileMinimized
+            ? 'max-h-none'
+            : 'max-h-[62dvh] lg:max-h-[calc(100dvh-3rem)] overflow-hidden'
+        }`}
       >
         {/* Room Code Header */}
-        <div className="flex items-start justify-between gap-3">
-          <div>
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-stone-500">
               Sala en línea · {humanCount} conectado{humanCount === 1 ? '' : 's'}
             </p>
-            <div className="mt-1 flex items-center gap-2.5">
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <span
                 data-testid="room-code-display"
-                className="font-mono text-2xl font-semibold tracking-[0.2em] text-stone-900 tabular-nums"
+                className="font-mono text-xl sm:text-2xl font-semibold tracking-[0.18em] text-stone-900 tabular-nums"
               >
                 {gameState.roomCode}
               </span>
-              <button
-                type="button"
-                onClick={handleCopyCode}
-                aria-label="Copiar código de sala"
-                className="h-8 px-2.5 rounded-lg border border-stone-300 bg-white text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                {copiedCode ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-700" />
-                    Copiado
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    Código
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyLink}
-                aria-label="Copiar enlace de invitación"
-                className="h-8 px-2.5 rounded-lg border border-stone-300 bg-white text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                {copiedLink ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-700" />
-                    Enlace
-                  </>
-                ) : (
-                  <>
-                    <Link2 className="w-3.5 h-3.5" />
-                    Enlace
-                  </>
-                )}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopyCode}
+                  aria-label="Copiar código de sala"
+                  className="h-8 px-2.5 rounded-lg border border-stone-300 bg-white text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  {copiedCode ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      Copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Código
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  aria-label="Copiar enlace de invitación"
+                  className="h-8 px-2.5 rounded-lg border border-stone-300 bg-white text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      Enlace
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-3.5 h-3.5" />
+                      Enlace
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onLeaveRoom}
-            aria-label="Salir de la sala"
-            className="w-9 h-9 rounded-lg border border-stone-300/80 bg-white text-stone-600 hover:text-stone-900 hover:bg-stone-100 flex items-center justify-center cursor-pointer shrink-0"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileMinimized((v) => !v)}
+              aria-label={mobileMinimized ? 'Mostrar opciones de sala' : 'Ver tablero 3D completo'}
+              className="lg:hidden h-9 px-2.5 rounded-lg border border-stone-300/80 bg-white text-stone-700 hover:bg-stone-100 flex items-center gap-1 text-xs font-medium cursor-pointer"
+            >
+              {mobileMinimized ? (
+                <>
+                  <ChevronUp className="w-4 h-4" />
+                  Abrir
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="w-4 h-4" />
+                  Tablero
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onLeaveRoom}
+              aria-label="Salir de la sala"
+              className="w-9 h-9 rounded-lg border border-stone-300/80 bg-white text-stone-600 hover:text-stone-900 hover:bg-stone-100 flex items-center justify-center cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
+
+        {/* Collapsible scrollable body on mobile so players can inspect full 3D board */}
+        <div
+          className={`${
+            mobileMinimized ? 'hidden lg:flex' : 'flex'
+          } flex-1 min-h-0 overflow-y-auto thin-scroll pr-0.5 flex-col gap-4 sm:gap-5`}
+        >
 
         {/* Player Count Selector (auto-adapts 3D board!) */}
         <div className="space-y-3 pt-4 border-t border-stone-200">
@@ -336,9 +372,9 @@ export function RoomLobby({
 
           {/* Own color selector */}
           {localPlayer && (
-            <div className="pt-1 flex items-center justify-between gap-2">
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs text-stone-500">Tu color:</span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2 sm:gap-1.5">
                 {COLOR_ORDER.map((c) => {
                   const pal = MARBLE_PALETTE[c];
                   const takenByHuman = humanUsedColors.has(c);
@@ -350,7 +386,7 @@ export function RoomLobby({
                       disabled={takenByHuman}
                       onClick={() => onPickColor(c)}
                       aria-label={`Elegir color ${pal.nameEs}`}
-                      className={`w-6 h-6 rounded-full transition-transform cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
+                      className={`w-7 h-7 sm:w-6 sm:h-6 rounded-full transition-transform cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
                         selected
                           ? 'ring-2 ring-stone-900 ring-offset-2 scale-105'
                           : 'border border-stone-900/20 hover:scale-110'
@@ -444,20 +480,22 @@ export function RoomLobby({
           )}
         </div>
 
-        {/* Start Match CTA */}
-        <div className="pt-2">
+        </div>
+
+        {/* Always-visible Start Match Footer CTA */}
+        <div className={`${mobileMinimized ? 'hidden lg:block' : 'block'} pt-2 border-t border-stone-200/80 shrink-0`}>
           {isHost ? (
             <button
               type="button"
               data-start="true"
               onClick={onStartGame}
-              className="w-full h-12 px-5 rounded-xl bg-stone-900 text-white text-sm font-semibold hover:bg-stone-800 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+              className="w-full h-11 sm:h-12 px-5 rounded-xl bg-stone-900 text-white text-sm font-semibold hover:bg-stone-800 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
             >
               <Play className="w-4 h-4 fill-current" />
               Iniciar partida
             </button>
           ) : (
-            <p className="text-center text-xs font-medium text-stone-500 py-2">
+            <p className="text-center text-xs font-medium text-stone-500 py-1.5">
               Esperando a que el anfitrión inicie la partida…
             </p>
           )}

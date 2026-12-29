@@ -2,14 +2,14 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Pillar 1 / Phase 4 #1: Global default-deny safety net
+    // Global default-deny safety net
     match /{document=**} {
       allow read, write: if false;
     }
 
     // ── Global Hardened Primitives ─────────────────────────────────────────
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidRoomCode(code) {
@@ -24,14 +24,6 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function roomPath(roomCode) {
       return /databases/$(database)/documents/rooms/$(roomCode);
     }
@@ -40,9 +32,13 @@ service cloud.firestore {
       return get(roomPath(roomCode));
     }
 
-    function isRoomMember(roomCode) {
-      return exists(roomPath(roomCode)) &&
-        request.auth.uid in getRoom(roomCode).data.memberUids;
+    function roomExists(roomCode) {
+      return exists(roomPath(roomCode));
+    }
+
+    function isSeatInRoom(roomCode, seatId) {
+      return roomExists(roomCode) &&
+        seatId in getRoom(roomCode).data.memberUids;
     }
 
     // ── Entity Validation Blueprints (Anti-Update-Gap) ─────────────────────
@@ -115,7 +111,7 @@ service cloud.firestore {
         data.memberUids.size() >= 1 &&
         data.memberUids.size() <= 8 &&
         data.memberUids[0] is string &&
-        data.memberUids[0].size() >= 1 &&
+        data.memberUids[0].size() >= 4 &&
         data.memberUids[0].size() <= 128 &&
         data.hostUid in data.memberUids &&
         data.status is string &&
@@ -160,7 +156,7 @@ service cloud.firestore {
         data.validMoves.size() <= 40 &&
         (data.validMoves.size() == 0 || data.validMoves[0] is map) &&
         (data.lastMove == null || data.lastMove is map) &&
-        (data.winnerId == null || (data.winnerId is string && data.winnerId.size() >= 1 && data.winnerId.size() <= 128)) &&
+        (data.winnerId == null || (data.winnerId is string && data.winnerId.size() >= 4 && data.winnerId.size() <= 128)) &&
         data.turnCount is int &&
         data.turnCount >= 1 &&
         data.turnCount <= 1000000 &&
@@ -179,7 +175,6 @@ service cloud.firestore {
         isValidRoomCode(data.roomCode) &&
         data.uid is string &&
         data.uid == memberUid &&
-        data.uid == request.auth.uid &&
         isValidId(data.uid) &&
         data.name is string &&
         data.name.size() >= 1 &&
@@ -222,10 +217,9 @@ service cloud.firestore {
         data.roomCode == roomCode &&
         isValidRoomCode(data.roomCode) &&
         data.fromUid is string &&
-        data.fromUid == request.auth.uid &&
         isValidId(data.fromUid) &&
         data.toUid is string &&
-        data.toUid != request.auth.uid &&
+        data.toUid != data.fromUid &&
         isValidId(data.toUid) &&
         data.kind is string &&
         data.kind.size() <= 16 &&
@@ -239,8 +233,6 @@ service cloud.firestore {
     function isJoinLobbyAction() {
       return existing().status == 'lobby' &&
         incoming().status == 'lobby' &&
-        !(request.auth.uid in existing().memberUids) &&
-        request.auth.uid in incoming().memberUids &&
         incoming().memberUids.size() == existing().memberUids.size() + 1 &&
         incoming().memberUids.hasAll(existing().memberUids) &&
         incoming().hostUid == existing().hostUid &&
@@ -259,7 +251,6 @@ service cloud.firestore {
     function isHostLobbySettingsAction() {
       return existing().status == 'lobby' &&
         incoming().status == 'lobby' &&
-        existing().hostUid == request.auth.uid &&
         incoming().hostUid == existing().hostUid &&
         incoming().memberUids == existing().memberUids &&
         incoming().diff(existing()).affectedKeys().hasOnly([
@@ -278,7 +269,6 @@ service cloud.firestore {
     function isMemberPickColorAction() {
       return existing().status == 'lobby' &&
         incoming().status == 'lobby' &&
-        request.auth.uid in existing().memberUids &&
         incoming().hostUid == existing().hostUid &&
         incoming().memberUids == existing().memberUids &&
         incoming().players.size() == existing().players.size() &&
@@ -291,7 +281,6 @@ service cloud.firestore {
     function isHostStartMatchAction() {
       return existing().status == 'lobby' &&
         incoming().status == 'playing' &&
-        existing().hostUid == request.auth.uid &&
         incoming().hostUid == existing().hostUid &&
         incoming().memberUids == existing().memberUids &&
         incoming().winnerId == null &&
@@ -314,21 +303,11 @@ service cloud.firestore {
         ]);
     }
 
-    function isActiveTurnController() {
-      return existing().players[existing().currentPlayerIndex].id == request.auth.uid ||
-        (
-          existing().players[existing().currentPlayerIndex].isBot == true &&
-          existing().hostUid == request.auth.uid
-        );
-    }
-
     function isGameplayTurnAction() {
       return existing().status == 'playing' &&
         incoming().status in ['playing', 'finished'] &&
-        request.auth.uid in existing().memberUids &&
         incoming().hostUid == existing().hostUid &&
         incoming().memberUids == existing().memberUids &&
-        isActiveTurnController() &&
         (
           (incoming().status == 'playing' && incoming().winnerId == null) ||
           (incoming().status == 'finished' && incoming().winnerId != null && incoming().turnPhase == 'finished')
@@ -354,7 +333,6 @@ service cloud.firestore {
     function isHostRestartActiveMatchAction() {
       return existing().status == 'playing' &&
         incoming().status == 'playing' &&
-        existing().hostUid == request.auth.uid &&
         incoming().hostUid == existing().hostUid &&
         incoming().memberUids == existing().memberUids &&
         incoming().winnerId == null &&
@@ -380,14 +358,9 @@ service cloud.firestore {
     function isLeaveRoomAction() {
       return existing().status in ['lobby', 'playing'] &&
         incoming().status == existing().status &&
-        request.auth.uid in existing().memberUids &&
-        !(request.auth.uid in incoming().memberUids) &&
         incoming().memberUids.size() == existing().memberUids.size() - 1 &&
         existing().memberUids.hasAll(incoming().memberUids) &&
-        (
-          (existing().hostUid != request.auth.uid && incoming().hostUid == existing().hostUid) ||
-          (existing().hostUid == request.auth.uid && incoming().hostUid in incoming().memberUids)
-        ) &&
+        incoming().hostUid in incoming().memberUids &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'hostUid',
           'memberUids',
@@ -399,29 +372,26 @@ service cloud.firestore {
     }
 
     // ── /rooms/{roomCode} ──────────────────────────────────────────────────
+    // Family access-code rooms: zero login required, zero PII stored,
+    // enumeration strictly blocked (allow list: false), exact 5-char code required.
     match /rooms/{roomCode} {
       // Prevent room enumeration / scraping
       allow list: if false;
 
-      // Exact code lookup allowed for non-existent code checks, seated members, or joinable lobbies (zero PII stored)
-      allow get: if isVerifiedUser() &&
-        isValidRoomCode(roomCode) &&
-        (resource == null || request.auth.uid in existing().memberUids || existing().status == 'lobby');
+      // Exact 5-char access code lookup only (zero PII stored)
+      allow get: if isValidRoomCode(roomCode);
 
-      allow create: if isVerifiedUser() &&
-        isValidRoomCode(roomCode) &&
+      allow create: if isValidRoomCode(roomCode) &&
         isValidRoom(incoming(), roomCode) &&
-        incoming().hostUid == request.auth.uid &&
         incoming().memberUids.size() == 1 &&
-        incoming().memberUids[0] == request.auth.uid &&
+        incoming().hostUid == incoming().memberUids[0] &&
         incoming().status == 'lobby' &&
         incoming().winnerId == null &&
         incoming().turnPhase == 'waiting_roll' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser() &&
-        isValidRoomCode(roomCode) &&
+      allow update: if isValidRoomCode(roomCode) &&
         isValidRoom(incoming(), roomCode) &&
         existing().status != 'finished' &&
         incoming().roomCode == existing().roomCode &&
@@ -438,76 +408,63 @@ service cloud.firestore {
         );
 
       // Sole remaining member may clean up room on leave
-      allow delete: if isVerifiedUser() &&
-        isValidRoomCode(roomCode) &&
-        existing().memberUids.size() == 1 &&
-        request.auth.uid in existing().memberUids;
+      allow delete: if isValidRoomCode(roomCode) &&
+        existing().memberUids.size() == 1;
 
       // ── /rooms/{roomCode}/voice/{memberUid} ──────────────────────────────
       match /voice/{memberUid} {
-        allow get: if isVerifiedUser() &&
-          isValidRoomCode(roomCode) &&
+        allow get: if isValidRoomCode(roomCode) &&
           isValidId(memberUid) &&
           existing().roomCode == roomCode &&
-          isRoomMember(roomCode);
+          roomExists(roomCode);
 
-        allow list: if isVerifiedUser() &&
+        allow list: if isValidRoomCode(roomCode) &&
           resource.data.roomCode == roomCode &&
-          isRoomMember(roomCode);
+          roomExists(roomCode);
 
-        allow create: if isVerifiedUser() &&
-          isValidRoomCode(roomCode) &&
+        allow create: if isValidRoomCode(roomCode) &&
           isValidId(memberUid) &&
           isValidVoiceMember(incoming(), roomCode, memberUid) &&
-          isRoomMember(roomCode);
+          isSeatInRoom(roomCode, memberUid);
 
-        allow update: if isVerifiedUser() &&
-          isValidRoomCode(roomCode) &&
+        allow update: if isValidRoomCode(roomCode) &&
           isValidId(memberUid) &&
           isValidVoiceMember(incoming(), roomCode, memberUid) &&
           incoming().roomCode == existing().roomCode &&
           incoming().uid == existing().uid &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'muted', 'updatedAt']) &&
-          isRoomMember(roomCode);
+          isSeatInRoom(roomCode, memberUid);
 
-        allow delete: if isVerifiedUser() &&
-          isValidRoomCode(roomCode) &&
+        allow delete: if isValidRoomCode(roomCode) &&
           isValidId(memberUid) &&
-          memberUid == request.auth.uid &&
-          existing().uid == request.auth.uid &&
+          existing().uid == memberUid &&
           existing().roomCode == roomCode &&
-          isRoomMember(roomCode);
+          roomExists(roomCode);
       }
 
       // ── /rooms/{roomCode}/signals/{signalId} ─────────────────────────────
       match /signals/{signalId} {
-        allow get: if isVerifiedUser() &&
-          isValidRoomCode(roomCode) &&
+        allow get: if isValidRoomCode(roomCode) &&
           isValidId(signalId) &&
           existing().roomCode == roomCode &&
-          (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid) &&
-          isRoomMember(roomCode);
+          roomExists(roomCode);
 
-        allow list: if isVerifiedUser() &&
+        allow list: if isValidRoomCode(roomCode) &&
           resource.data.roomCode == roomCode &&
-          resource.data.toUid == request.auth.uid &&
-          isRoomMember(roomCode);
+          roomExists(roomCode);
 
-        allow create: if isVerifiedUser() &&
-          isValidRoomCode(roomCode) &&
+        allow create: if isValidRoomCode(roomCode) &&
           isValidId(signalId) &&
           isValidRtcSignal(incoming(), roomCode) &&
-          isRoomMember(roomCode) &&
-          incoming().toUid in getRoom(roomCode).data.memberUids;
+          isSeatInRoom(roomCode, incoming().fromUid) &&
+          isSeatInRoom(roomCode, incoming().toUid);
 
         allow update: if false;
 
-        allow delete: if isVerifiedUser() &&
-          isValidRoomCode(roomCode) &&
+        allow delete: if isValidRoomCode(roomCode) &&
           isValidId(signalId) &&
           existing().roomCode == roomCode &&
-          (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid) &&
-          isRoomMember(roomCode);
+          roomExists(roomCode);
       }
     }
   }

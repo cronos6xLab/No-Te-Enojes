@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, LogOut, Play, Plus, Users } from 'lucide-react';
+import { ArrowRight, Play, Plus, Users } from 'lucide-react';
 import type { BoardArms, BoardFinish } from '../game/types';
 import { TitleEmblem } from './TitleEmblem';
 
@@ -14,8 +14,6 @@ interface TitleScreenProps {
   onQuickPlay: () => void;
   onCreateOnlineRoom: () => void;
   onJoinOnlineRoom: (code: string) => void;
-  signedInLabel: string | null;
-  onSignOut: () => void;
   errorMessage: string | null;
   connecting: boolean;
 }
@@ -31,8 +29,6 @@ export function TitleScreen({
   onQuickPlay,
   onCreateOnlineRoom,
   onJoinOnlineRoom,
-  signedInLabel,
-  onSignOut,
   errorMessage,
   connecting,
 }: TitleScreenProps) {
@@ -43,7 +39,7 @@ export function TitleScreen({
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = joinCode.toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
-    if (cleaned.length < 4) {
+    if (cleaned.length < 5) {
       setLocalError('Escribe el código de 5 caracteres de la sala.');
       return;
     }
@@ -54,15 +50,15 @@ export function TitleScreen({
   const displayError = localError || errorMessage;
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-5 sm:p-8">
-      <div className="my-auto w-full max-w-[390px] pointer-events-auto">
-        <div className="bg-[#faf8f4]/96 border border-stone-900/12 rounded-2xl shadow-lg p-6 sm:p-7">
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-end lg:justify-between p-3 sm:p-5 lg:p-8 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pb-8">
+      <div className="w-full max-w-[440px] mx-auto lg:mx-0 lg:my-auto lg:max-w-[390px] pointer-events-auto">
+        <div className="bg-[#faf8f4]/95 backdrop-blur-xs border border-stone-900/12 rounded-2xl shadow-lg p-4 sm:p-6 lg:p-7 max-h-[60dvh] lg:max-h-[calc(100dvh-5rem)] overflow-y-auto thin-scroll">
           <TitleEmblem />
 
-          <div className="mt-6">
+          <div className="mt-4 sm:mt-5">
             <label
               htmlFor="player-name-input"
-              className="block text-xs font-medium text-stone-600 mb-1.5"
+              className="block text-xs font-medium text-stone-600 mb-1"
             >
               Tu nombre en la mesa
             </label>
@@ -73,18 +69,18 @@ export function TitleScreen({
               value={playerName}
               onChange={(e) => onPlayerNameChange(e.target.value)}
               placeholder="Ej. Carlos"
-              className="w-full h-11 px-3.5 rounded-xl bg-white border border-stone-300 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-stone-900 transition-colors"
+              className="w-full h-11 px-3.5 rounded-xl bg-white border border-stone-300 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-stone-900 transition-colors"
             />
           </div>
 
-          {/* Primary Actions (<= 3 crisp actions) */}
-          <div className="mt-5 flex flex-col gap-2.5">
+          {/* Primary Actions */}
+          <div className="mt-4 flex flex-col gap-2">
             <button
               type="button"
               data-start="true"
               onClick={onQuickPlay}
               disabled={connecting}
-              className="w-full h-12 px-5 rounded-xl bg-stone-900 text-stone-50 text-sm font-semibold hover:bg-stone-800 active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              className="w-full h-11 sm:h-12 px-4 sm:px-5 rounded-xl bg-stone-900 text-stone-50 text-sm font-semibold hover:bg-stone-800 active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
               <span className="flex items-center gap-2.5">
                 <Play className="w-4 h-4 fill-current" />
@@ -99,14 +95,14 @@ export function TitleScreen({
               type="button"
               onClick={onCreateOnlineRoom}
               disabled={connecting}
-              className="w-full h-11 px-5 rounded-xl bg-white border border-stone-300 text-stone-900 text-sm font-semibold hover:bg-stone-100 active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              className="w-full h-11 px-4 sm:px-5 rounded-xl bg-white border border-stone-300 text-stone-900 text-sm font-semibold hover:bg-stone-100 active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
               <span className="flex items-center gap-2.5">
                 <Plus className="w-4 h-4" />
-                Crear sala online
+                {connecting ? 'Creando sala…' : 'Crear sala online'}
               </span>
               <span className="text-xs font-normal text-stone-500">
-                Código + voz
+                Solo código + voz
               </span>
             </button>
 
@@ -117,7 +113,7 @@ export function TitleScreen({
                 setLocalError(null);
               }}
               aria-expanded={showJoin}
-              className="w-full h-11 px-5 rounded-xl bg-transparent border border-stone-300/80 text-stone-800 text-sm font-medium hover:bg-stone-200/50 transition-colors flex items-center justify-between cursor-pointer whitespace-nowrap"
+              className="w-full h-11 px-4 sm:px-5 rounded-xl bg-transparent border border-stone-300/80 text-stone-800 text-sm font-medium hover:bg-stone-200/50 transition-colors flex items-center justify-between cursor-pointer whitespace-nowrap"
             >
               <span className="flex items-center gap-2.5">
                 <Users className="w-4 h-4" />
@@ -130,7 +126,7 @@ export function TitleScreen({
           {showJoin && (
             <form
               onSubmit={handleJoinSubmit}
-              className="mt-4 pt-4 border-t border-stone-200 flex gap-2"
+              className="mt-3.5 pt-3.5 border-t border-stone-200 flex gap-2"
             >
               <label htmlFor="room-code-input" className="sr-only">
                 Código de sala
@@ -138,14 +134,16 @@ export function TitleScreen({
               <input
                 id="room-code-input"
                 type="text"
-                maxLength={6}
+                maxLength={5}
+                autoCapitalize="characters"
+                autoCorrect="off"
                 value={joinCode}
                 onChange={(e) => {
                   setJoinCode(e.target.value.toUpperCase());
                   setLocalError(null);
                 }}
                 placeholder="CÓDIGO"
-                className="flex-1 h-11 px-3.5 rounded-xl bg-white border border-stone-300 font-mono text-sm tracking-[0.2em] uppercase text-stone-900 placeholder:text-stone-400 placeholder:tracking-normal focus:outline-none focus:border-stone-900"
+                className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white border border-stone-300 font-mono text-base sm:text-sm tracking-[0.2em] uppercase text-stone-900 placeholder:text-stone-400 placeholder:tracking-normal focus:outline-none focus:border-stone-900"
               />
               <button
                 type="submit"
@@ -166,24 +164,8 @@ export function TitleScreen({
             </p>
           )}
 
-          {signedInLabel && (
-            <div className="mt-3.5 flex items-center justify-between gap-2 text-xs text-stone-600 bg-stone-100/90 border border-stone-200/80 rounded-xl px-3 py-2">
-              <span className="truncate">
-                Online como <strong className="font-semibold text-stone-900">{signedInLabel}</strong>
-              </span>
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="inline-flex items-center gap-1 text-stone-500 hover:text-stone-900 font-medium cursor-pointer shrink-0"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Salir
-              </button>
-            </div>
-          )}
-
           {/* Minimalist live 3D board showcase switcher */}
-          <div className="mt-6 pt-5 border-t border-stone-200/90 space-y-3">
+          <div className="mt-4 sm:mt-5 pt-4 border-t border-stone-200/90 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-stone-500">
                 Vista tablero
@@ -198,7 +180,7 @@ export function TitleScreen({
                     key={arms}
                     type="button"
                     onClick={() => onPreviewArmsChange(arms)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                       previewArms === arms
                         ? 'bg-white text-stone-900 shadow-xs'
                         : 'text-stone-600 hover:text-stone-900'
@@ -230,7 +212,7 @@ export function TitleScreen({
                     key={item.id}
                     type="button"
                     onClick={() => onPreviewFinishChange(item.id)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                       previewFinish === item.id
                         ? 'bg-white text-stone-900 shadow-xs'
                         : 'text-stone-600 hover:text-stone-900'
@@ -245,8 +227,8 @@ export function TitleScreen({
         </div>
       </div>
 
-      {/* Flat borderless bottom safe-margin control hint */}
-      <div className="text-xs text-stone-500 flex items-center gap-2 select-none">
+      {/* Flat borderless desktop control hint (hidden on mobile where bottom sheet sits) */}
+      <div className="hidden lg:flex text-xs text-stone-500 items-center gap-2 select-none">
         <span>Arrastrar: rotar tablero 3D</span>
         <span aria-hidden="true">·</span>
         <span>Rueda: acercar</span>

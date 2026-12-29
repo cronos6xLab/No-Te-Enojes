@@ -18,8 +18,6 @@ import type {
   GameState,
   MarbleColorId,
 } from './game/types';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import { auth, signInWithGoogle, signOutUser } from './firebase';
 import { FirestoreMultiplayerClient } from './net/firestoreMultiplayer';
 import { VoiceChatManager } from './net/voiceChat';
 import type { VoiceStatusSnapshot } from './net/voiceChat';
@@ -82,29 +80,12 @@ export default function App() {
   const [connecting, setConnecting] = useState(false);
   const [voiceSnapshot, setVoiceSnapshot] =
     useState<VoiceStatusSnapshot>(INITIAL_VOICE);
-  const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
   const [hoveredMoveId, setHoveredMoveId] = useState<string | null>(null);
   const [selectedMarbleId, setSelectedMarbleId] = useState<string | null>(null);
 
   const mpRef = useRef<FirestoreMultiplayerClient | null>(null);
   const voiceRef = useRef<VoiceChatManager | null>(null);
   const localBotTimerRef = useRef<number | null>(null);
-
-  // Track Firebase Google Auth state for online rooms
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setAuthUser(user);
-      if (user?.displayName) {
-        setPlayerName((prev) => {
-          if (prev.trim() === '' || prev === 'Jugador 1') {
-            return user.displayName!.split(' ')[0].slice(0, 18);
-          }
-          return prev;
-        });
-      }
-    });
-    return unsubscribe;
-  }, []);
 
   // Reset transient move hover/selection whenever turn or roll changes
   useEffect(() => {
@@ -255,41 +236,11 @@ export default function App() {
     setScreen('playing');
   }, [playerName, previewArms, previewFinish]);
 
-  const ensureSignedInForOnline = useCallback(async (): Promise<User> => {
-    if (auth.currentUser) return auth.currentUser;
-    try {
-      const user = await signInWithGoogle();
-      setAuthUser(user);
-      return user;
-    } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        throw new Error('Se canceló el inicio de sesión con Google.');
-      }
-      if (code === 'auth/popup-blocked') {
-        throw new Error('Tu navegador bloqueó la ventana de Google. Permite ventanas emergentes e intenta de nuevo.');
-      }
-      throw new Error('No se pudo iniciar sesión con Google para entrar a salas online.');
-    }
-  }, []);
-
-  const handleSignOut = useCallback(async () => {
-    voiceRef.current?.leaveVoice();
-    mpRef.current?.disconnect();
-    setRoomError(null);
-    await signOutUser();
-    setAuthUser(null);
-  }, []);
-
   const handleCreateOnlineRoom = useCallback(async () => {
     setRoomError(null);
     setConnecting(true);
     try {
-      const user = await ensureSignedInForOnline();
-      const resolvedName =
-        playerName.trim() && playerName !== 'Jugador 1'
-          ? playerName.trim()
-          : user.displayName?.split(' ')[0]?.slice(0, 18) || 'Anfitrión';
+      const resolvedName = playerName.trim() || 'Anfitrión';
       const mp = ensureNetwork();
       await mp.connect();
       mp.send({
@@ -305,18 +256,14 @@ export default function App() {
         err instanceof Error ? err.message : 'No se pudo crear la sala online.',
       );
     }
-  }, [ensureSignedInForOnline, ensureNetwork, playerName, previewFinish]);
+  }, [ensureNetwork, playerName, previewFinish]);
 
   const handleJoinOnlineRoom = useCallback(
     async (code: string) => {
       setRoomError(null);
       setConnecting(true);
       try {
-        const user = await ensureSignedInForOnline();
-        const resolvedName =
-          playerName.trim() && playerName !== 'Jugador 1'
-            ? playerName.trim()
-            : user.displayName?.split(' ')[0]?.slice(0, 18) || 'Invitado';
+        const resolvedName = playerName.trim() || 'Invitado';
         const mp = ensureNetwork();
         await mp.connect();
         mp.send({
@@ -331,7 +278,7 @@ export default function App() {
         );
       }
     },
-    [ensureSignedInForOnline, ensureNetwork, playerName],
+    [ensureNetwork, playerName],
   );
 
   const handleLeaveToTitle = useCallback(() => {
@@ -540,8 +487,6 @@ export default function App() {
           onQuickPlay={handleQuickPlay}
           onCreateOnlineRoom={handleCreateOnlineRoom}
           onJoinOnlineRoom={handleJoinOnlineRoom}
-          signedInLabel={authUser?.displayName || authUser?.email || null}
-          onSignOut={handleSignOut}
           errorMessage={roomError}
           connecting={connecting}
         />

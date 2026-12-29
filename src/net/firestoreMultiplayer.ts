@@ -13,7 +13,12 @@ import {
   type DocumentData,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  db,
+  getOrCreateClientSeatId,
+  handleFirestoreError,
+  OperationType,
+} from '../firebase';
 import { resolveBoardArms } from '../game/boardGeometry';
 import {
   applyMoveInState,
@@ -120,10 +125,10 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
   private latestRoomMeta: { hostUid: string; status: GameState['status'] } | null = null;
   private latestState: GameState | null = null;
 
+  private seatId: string = getOrCreateClientSeatId();
+
   public async connect(): Promise<void> {
-    if (!auth.currentUser) {
-      throw new Error('Inicia sesión con Google para crear o unirte a una sala online.');
-    }
+    this.seatId = getOrCreateClientSeatId();
   }
 
   public onMessage(handler: MessageHandler): () => void {
@@ -170,11 +175,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
   }
 
   private requireUid(): string {
-    const uid = auth.currentUser?.uid;
-    if (!uid) {
-      throw new UserFacingRoomError('Inicia sesión con Google para usar salas en línea.');
-    }
-    return uid;
+    return this.seatId;
   }
 
   private async dispatch(msg: ClientMessage): Promise<void> {
@@ -264,10 +265,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     const uid = this.requireUid();
     this.disconnect();
 
-    const hostName = sanitizeName(
-      msg.playerName,
-      auth.currentUser?.displayName?.split(' ')[0] || 'Anfitrión',
-    );
+    const hostName = sanitizeName(msg.playerName, 'Anfitrión');
     this.activePlayerName = hostName;
 
     const targetPlayerCount = Math.max(2, Math.min(8, msg.targetPlayerCount ?? 4));
@@ -357,10 +355,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     }
 
     this.disconnect();
-    const guestName = sanitizeName(
-      msg.playerName,
-      auth.currentUser?.displayName?.split(' ')[0] || 'Invitado',
-    );
+    const guestName = sanitizeName(msg.playerName, 'Invitado');
     this.activePlayerName = guestName;
 
     const roomRef = doc(db, 'rooms', code);
@@ -472,7 +467,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
 
   private async handleLeaveRoom(): Promise<void> {
     const code = this.activeRoomCode;
-    const uid = auth.currentUser?.uid;
+    const uid = this.seatId;
     this.clearBotTimer();
     this.unsubscribeAll();
     this.activeRoomCode = null;
@@ -902,7 +897,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
 
   private async handleRtcLeave(): Promise<void> {
     const code = this.activeRoomCode;
-    const uid = auth.currentUser?.uid;
+    const uid = this.seatId;
     if (!code || !uid) return;
 
     const voicePath = `rooms/${code}/voice/${uid}`;

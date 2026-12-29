@@ -174,59 +174,67 @@ export function GameHud({
   };
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3.5 sm:p-5">
-      {/* Top Perimeter Strip: Minimal Turn Readout (Left) + Utility Icons (Right) */}
-      <div className="flex items-start justify-between gap-2 sm:gap-3">
-        {/* Top-Left Compact Turn & Room Readout */}
-        <div className="pointer-events-auto min-w-0 flex-1 sm:flex-initial bg-[#faf8f4]/95 border border-stone-900/12 rounded-xl shadow-sm px-3 py-2 sm:px-3.5 sm:py-2.5 flex items-center gap-2.5 sm:gap-3 sm:max-w-md">
-          <span
-            className="w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full shrink-0 border border-stone-900/20"
-            style={{ backgroundColor: activePalette.hex }}
-            aria-hidden="true"
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-stone-500 whitespace-nowrap overflow-hidden">
-              <span className="font-semibold text-stone-900 truncate">
-                {activePlayer?.name ?? 'Jugador'}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums shrink-0">T{gameState.turnCount}</span>
-              <span className="hidden sm:inline" aria-hidden="true">·</span>
-              <span className="hidden sm:inline shrink-0">{gameState.boardArms}B</span>
-              {isOnline && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      handleCopyCode();
-                    }}
-                    tabIndex={-1}
-                    aria-label={`Copiar código de sala ${gameState.roomCode}`}
-                    className="font-mono font-semibold text-stone-700 hover:text-stone-950 inline-flex items-center gap-1 cursor-pointer shrink-0"
-                  >
-                    {gameState.roomCode}
-                    {copiedCode ? (
-                      <Check className="w-3 h-3 text-emerald-700" />
-                    ) : (
-                      <Copy className="w-3 h-3" />
-                    )}
-                  </button>
-                </>
-              )}
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2.5 sm:p-5 pt-[max(0.65rem,env(safe-area-inset-top))] pb-[max(0.65rem,env(safe-area-inset-bottom))]">
+      {/* Top Perimeter Strip: Responsive Mobile Stack + Desktop Row */}
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-3">
+        {/* Top Row on Mobile: Compact Player/Code + Utility Icons side by side */}
+        <div className="flex items-center justify-between gap-2 sm:contents">
+          {/* Turn & Room Readout */}
+          <div className="pointer-events-auto min-w-0 flex-1 sm:flex-initial bg-[#faf8f4]/95 backdrop-blur-xs border border-stone-900/12 rounded-xl shadow-sm px-3 py-2 sm:px-3.5 sm:py-2.5 flex items-center gap-2.5 sm:gap-3 sm:max-w-md sm:order-1">
+            <span
+              className="w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full shrink-0 border border-stone-900/20"
+              style={{ backgroundColor: activePalette.hex }}
+              aria-hidden="true"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-stone-500 whitespace-nowrap overflow-hidden">
+                <span
+                  className={`font-semibold text-stone-900 truncate ${
+                    isOnline ? 'hidden sm:inline' : ''
+                  }`}
+                >
+                  {activePlayer?.name ?? 'Jugador'}
+                </span>
+                <span className={isOnline ? 'hidden sm:inline' : ''} aria-hidden="true">·</span>
+                <span className="tabular-nums shrink-0 font-medium text-stone-700 sm:font-normal sm:text-stone-500">
+                  T{gameState.turnCount}
+                </span>
+                <span className="hidden sm:inline" aria-hidden="true">·</span>
+                <span className="hidden sm:inline shrink-0">{gameState.boardArms}B</span>
+                {isOnline && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        handleCopyCode();
+                      }}
+                      tabIndex={-1}
+                      aria-label={`Copiar código de sala ${gameState.roomCode}`}
+                      className="font-mono font-semibold text-stone-800 hover:text-stone-950 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      {gameState.roomCode}
+                      {copiedCode ? (
+                        <Check className="w-3 h-3 text-emerald-700" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                    </button>
+                  </>
+                )}
+              </div>
+              <p
+                data-testid="status-message"
+                className="hidden sm:block text-sm font-medium text-stone-800 truncate mt-0.5"
+              >
+                {gameState.statusMessage}
+              </p>
             </div>
-            <p
-              data-testid="status-message"
-              className="text-xs sm:text-sm font-medium text-stone-800 truncate mt-0.5"
-            >
-              {gameState.statusMessage}
-            </p>
           </div>
-        </div>
 
-        {/* Top-Right Compact Utility Icons */}
-        <div className="pointer-events-auto relative flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {/* Top-Right Compact Utility Icons */}
+          <div className="pointer-events-auto relative flex items-center gap-1 sm:gap-1.5 shrink-0 sm:order-2">
           <button
             type="button"
             tabIndex={-1}
@@ -410,6 +418,14 @@ export function GameHud({
             </div>
           )}
         </div>
+        </div>
+
+        {/* Mobile Full-Width Readable Status Banner (never clipped by icons) */}
+        <div className="sm:hidden pointer-events-none flex justify-center">
+          <p className="bg-[#faf8f4]/92 backdrop-blur-xs border border-stone-900/10 rounded-lg px-3 py-1 text-xs font-medium text-stone-800 shadow-2xs text-center max-w-full leading-snug">
+            {gameState.statusMessage}
+          </p>
+        </div>
       </div>
 
       {/* Collapsible Unified Bottom Control Dock */}
@@ -438,13 +454,13 @@ export function GameHud({
         </button>
 
         {!dockCollapsed && (
-          <div className="pointer-events-auto w-full max-w-[920px] bg-[#faf8f4]/96 border border-stone-900/12 rounded-2xl shadow-md px-3.5 py-3 flex flex-col gap-2.5">
+          <div className="pointer-events-auto w-full max-w-[920px] bg-[#faf8f4]/96 backdrop-blur-xs border border-stone-900/12 rounded-2xl shadow-md px-3 py-2.5 sm:px-3.5 sm:py-3 flex flex-col gap-2">
             {/* Move Choices Row (clearly highlights all possible plays + links hover with 3D trajectories) */}
             {canChooseMove && (
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 thin-scroll">
                 <span
                   data-testid="possible-moves-badge"
-                  className={`text-xs font-semibold whitespace-nowrap shrink-0 mr-1 px-2 py-1 rounded-md border ${
+                  className={`text-xs font-semibold whitespace-nowrap shrink-0 mr-0.5 px-2 py-1 rounded-md border ${
                     displayedMoves.length > 1
                       ? 'bg-amber-50 border-amber-300 text-amber-950'
                       : 'bg-stone-100 border-stone-200 text-stone-700'
@@ -453,15 +469,15 @@ export function GameHud({
                   {selectedMarble
                     ? `Canica #${selectedMarble.marbleIndex + 1} · ${displayedMoves.length} destinos`
                     : displayedMoves.length > 1
-                      ? `${displayedMoves.length} jugadas posibles`
-                      : 'Jugada disponible'}
+                      ? `${displayedMoves.length} jugadas`
+                      : 'Jugada'}
                 </span>
 
                 {selectedMarble && (
                   <button
                     type="button"
                     onClick={() => onSelectMarble(null)}
-                    className="h-9 px-2.5 rounded-lg bg-stone-100 border border-stone-300 hover:bg-stone-200 text-xs font-medium text-stone-700 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="h-10 sm:h-9 px-2.5 rounded-lg bg-stone-100 border border-stone-300 hover:bg-stone-200 text-xs font-medium text-stone-700 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Ver todas
                   </button>
@@ -479,7 +495,7 @@ export function GameHud({
                       onFocus={() => onHoverMove(mv.id)}
                       onBlur={() => onHoverMove(null)}
                       onClick={() => onSelectMove(mv.id)}
-                      className={`h-9 px-3 rounded-lg border text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${getMoveChipStyle(
+                      className={`h-10 sm:h-9 px-3 rounded-lg border text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${getMoveChipStyle(
                         mv,
                         isHovered,
                       )}`}
@@ -499,7 +515,7 @@ export function GameHud({
             )}
 
             {/* Main Action + Player Standings Row */}
-            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
               {/* Active Player Colored Die Trigger */}
               <button
                 type="button"
@@ -517,7 +533,7 @@ export function GameHud({
                       }
                     : undefined
                 }
-                className={`h-11 px-4 rounded-xl text-sm font-semibold transition-all flex items-center gap-2.5 whitespace-nowrap shrink-0 ${
+                className={`h-11 px-4 rounded-xl text-sm font-semibold transition-all flex items-center justify-center sm:justify-start gap-2.5 whitespace-nowrap shrink-0 ${
                   canRoll
                     ? 'shadow-sm hover:brightness-105 active:scale-[0.98] cursor-pointer border border-stone-900/15'
                     : 'bg-stone-200/80 text-stone-500 cursor-default border border-stone-300/60'
@@ -540,30 +556,30 @@ export function GameHud({
               </button>
 
               {/* Player Marble Goal Progress Strip */}
-              <div className="flex items-center gap-3 overflow-x-auto thin-scroll py-0.5">
+              <div className="flex items-center gap-1.5 sm:gap-3 overflow-x-auto thin-scroll py-0.5">
                 {gameState.players.map((p, idx) => {
                   const pal = MARBLE_PALETTE[p.color];
                   const isCurrent = idx === gameState.currentPlayerIndex;
                   return (
                     <div
                       key={p.id}
-                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-colors shrink-0 ${
+                      className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg transition-colors shrink-0 ${
                         isCurrent
                           ? 'bg-white border border-stone-900/20 shadow-2xs'
                           : 'opacity-75'
                       }`}
                     >
                       <span
-                        className="w-3 h-3 rounded-full border border-stone-900/20 shrink-0"
+                        className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border border-stone-900/20 shrink-0"
                         style={{ backgroundColor: pal.hex }}
                         aria-hidden="true"
                       />
                       <div className="leading-tight">
-                        <div className="text-xs font-semibold text-stone-900 max-w-[84px] truncate">
+                        <div className="text-[11px] sm:text-xs font-semibold text-stone-900 max-w-[68px] sm:max-w-[84px] truncate">
                           {p.name}
                         </div>
                         <div
-                          className="flex items-center gap-1 mt-0.5"
+                          className="flex items-center gap-0.5 sm:gap-1 mt-0.5"
                           aria-label={`${p.finishedCount} de ${MARBLES_PER_PLAYER} canicas en meta`}
                         >
                           {Array.from({ length: MARBLES_PER_PLAYER }).map((_, slot) => (

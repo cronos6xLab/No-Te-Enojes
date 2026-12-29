@@ -170,9 +170,9 @@ export function BoardViewport({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xf3f0ea);
-    scene.fog = new THREE.Fog(0xf3f0ea, 36, 78);
+    scene.fog = new THREE.Fog(0xf3f0ea, 95, 175);
 
-    const camera = new THREE.PerspectiveCamera(38, width / height, 0.2, 140);
+    const camera = new THREE.PerspectiveCamera(38, width / height, 0.2, 220);
     camera.position.set(0, 17.5, 16.5);
 
     const renderer = new THREE.WebGLRenderer({
@@ -242,8 +242,8 @@ export function BoardViewport({
     controls.enablePan = false;
     controls.minPolarAngle = 0.14;
     controls.maxPolarAngle = Math.PI / 2.25;
-    controls.minDistance = 9;
-    controls.maxDistance = 36;
+    controls.minDistance = 8.5;
+    controls.maxDistance = 80;
     controls.target.set(0, 0.45, 0);
 
     let cameraTargetPos = new THREE.Vector3(0, 17.5, 16.5);
@@ -292,7 +292,7 @@ export function BoardViewport({
     targetRingGeo.rotateX(-Math.PI / 2);
     const targetDiscGeo = new THREE.CircleGeometry(0.21, 20);
     targetDiscGeo.rotateX(-Math.PI / 2);
-    const targetHitGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.55, 14);
+    const targetHitGeo = new THREE.CylinderGeometry(0.56, 0.56, 0.62, 14);
     const ghostSphereGeo = new THREE.SphereGeometry(layout.dims.marbleRadius * 0.84, 16, 12);
     const hopBeadGeo = new THREE.SphereGeometry(0.085, 10, 8);
 
@@ -360,26 +360,67 @@ export function BoardViewport({
       const w = container?.clientWidth || window.innerWidth;
       const h = container?.clientHeight || window.innerHeight;
       const aspect = w / Math.max(1, h);
-      const portraitBoost = aspect < 1.05 ? 1.05 / Math.max(0.56, aspect) : 1;
-      const scale = (layout.dims.rArmEnd / 8.5) * portraitBoost;
+      const isPortrait = aspect < 0.92;
+      const isDesktopSide = w >= 1024;
+
+      // Slightly wider vertical FOV on portrait phones so the full board fits closer & larger
+      const desiredFov = isPortrait ? 45 : 38;
+      if (camera.fov !== desiredFov) {
+        camera.fov = desiredFov;
+        camera.updateProjectionMatrix();
+      }
+
+      const boardRatio = layout.dims.rArmEnd / 8.5;
+      const tanHalfV = Math.tan(THREE.MathUtils.degToRad(desiredFov) / 2);
+      const tanHalfH = tanHalfV * aspect;
+
+      // Ensure full horizontal span of the board fits comfortably inside narrow portrait screens
+      const boardWorldRadius = layout.dims.rArmEnd + 1.05;
+      const minPortraitDist = isPortrait
+        ? boardWorldRadius / Math.max(0.14, tanHalfH * 0.92)
+        : 0;
+      const baseClassicDist = 27.9 * boardRatio;
+      const portraitFactor = isPortrait
+        ? Math.max(1.08, minPortraitDist / baseClassicDist)
+        : aspect < 1.15
+          ? 1.15 / Math.max(0.75, aspect)
+          : 1;
+      const scale = boardRatio * portraitFactor;
 
       if (showSide) {
-        const offsetX = w >= 900 ? -3.8 * (layout.dims.rArmEnd / 8.5) : 0;
-        const sideScale = scale * (w >= 900 ? 1.18 : 1.05);
+        if (isDesktopSide) {
+          const offsetX = -3.8 * boardRatio;
+          const sideScale = boardRatio * 1.18;
+          return {
+            pos: new THREE.Vector3(
+              offsetX + 4.2 * sideScale,
+              18.5 * sideScale,
+              16.5 * sideScale,
+            ),
+            target: new THREE.Vector3(offsetX, 0.35, 0.2),
+          };
+        }
+
+        // Mobile / tablet portrait bottom-sheet framing: center entire 3D board cleanly in upper visible window!
+        const mobileScale = scale * (isPortrait ? 1.06 : 1.08);
+        const shiftDownTargetZ = isPortrait ? 11.2 * boardRatio : 3.2 * boardRatio;
         return {
           pos: new THREE.Vector3(
-            offsetX + 4.2 * sideScale,
-            18.5 * sideScale,
-            16.5 * sideScale,
+            0,
+            21.5 * mobileScale,
+            15.6 * mobileScale + shiftDownTargetZ * 0.72,
           ),
-          target: new THREE.Vector3(offsetX, 0.35, 0.2),
+          target: new THREE.Vector3(0, 0.35, shiftDownTargetZ),
         };
       }
 
       if (preset === 'top') {
+        const topDist = isPortrait
+          ? Math.max(26.5 * boardRatio, boardWorldRadius / Math.max(0.14, tanHalfH * 0.94))
+          : 26.5 * scale;
         return {
-          pos: new THREE.Vector3(0, 26.5 * scale, 0.01),
-          target: new THREE.Vector3(0, 0.4, 0.55),
+          pos: new THREE.Vector3(0, topDist, 0.01),
+          target: new THREE.Vector3(0, 0.4, isPortrait ? 0.95 * boardRatio : 0.55),
         };
       }
 
@@ -391,15 +432,15 @@ export function BoardViewport({
         const ang = focusPlayer ? layout.armAngles[focusPlayer.armIndex] ?? 0 : 0;
         const r = 18.8 * scale;
         return {
-          pos: new THREE.Vector3(Math.sin(ang) * r, 15.8 * scale, -Math.cos(ang) * r),
+          pos: new THREE.Vector3(Math.sin(ang) * r, 16.4 * scale, -Math.cos(ang) * r),
           target: new THREE.Vector3(0, 0.45, 0),
         };
       }
 
-      // Classic balanced 3/4 tabletop angle with clear space above the bottom control dock
+      // Classic balanced 3/4 tabletop angle with clear space between top bar and bottom dock
       return {
-        pos: new THREE.Vector3(0, 20.6 * scale, 18.8 * scale),
-        target: new THREE.Vector3(0, 0.4, 1.55 * (layout.dims.rArmEnd / 8.5)),
+        pos: new THREE.Vector3(0, (isPortrait ? 22.4 : 20.6) * scale, (isPortrait ? 16.6 : 18.8) * scale),
+        target: new THREE.Vector3(0, 0.4, (isPortrait ? 1.8 : 1.55) * boardRatio),
       };
     }
 
@@ -955,10 +996,10 @@ export function BoardViewport({
     };
 
     const handlePointerUp = (ev: PointerEvent) => {
-      // Ignore orbit drag releases
+      // Ignore orbit drag releases (slightly more forgiving on touch screens)
       if (
         Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y) >
-        8
+        12
       ) {
         return;
       }
