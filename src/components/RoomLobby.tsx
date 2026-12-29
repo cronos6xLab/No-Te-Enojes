@@ -1,0 +1,468 @@
+import { useState } from 'react';
+import {
+  Check,
+  Copy,
+  Headphones,
+  Link2,
+  LogOut,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Play,
+  VolumeX,
+} from 'lucide-react';
+import { getAllowedBoardArms } from '../game/boardGeometry';
+import type {
+  BoardArms,
+  BoardFinish,
+  GameRulesConfig,
+  GameState,
+  MarbleColorId,
+} from '../game/types';
+import { COLOR_ORDER, MARBLE_PALETTE } from '../game/types';
+import type { VoiceStatusSnapshot } from '../net/voiceChat';
+
+interface RoomLobbyProps {
+  gameState: GameState;
+  localPlayerId: string | null;
+  voice: VoiceStatusSnapshot;
+  onUpdateSettings: (patch: {
+    targetPlayerCount?: number;
+    boardArmsMode?: 'auto' | BoardArms;
+    boardFinish?: BoardFinish;
+    rules?: Partial<GameRulesConfig>;
+  }) => void;
+  onPickColor: (color: MarbleColorId) => void;
+  onStartGame: () => void;
+  onLeaveRoom: () => void;
+  onJoinVoice: () => void;
+  onLeaveVoice: () => void;
+  onToggleMute: () => void;
+  onToggleDeafen: () => void;
+}
+
+export function RoomLobby({
+  gameState,
+  localPlayerId,
+  voice,
+  onUpdateSettings,
+  onPickColor,
+  onStartGame,
+  onLeaveRoom,
+  onJoinVoice,
+  onLeaveVoice,
+  onToggleMute,
+  onToggleDeafen,
+}: RoomLobbyProps) {
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const localPlayer = gameState.players.find((p) => p.id === localPlayerId);
+  const isHost = Boolean(localPlayer?.isHost);
+  const humanCount = gameState.players.filter((p) => !p.isBot).length;
+  const allowedArms = getAllowedBoardArms(gameState.targetPlayerCount);
+
+  const handleCopyCode = () => {
+    navigator.clipboard?.writeText(gameState.roomCode).catch(() => {});
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const handleCopyLink = () => {
+    const url = `${window.location.origin}${window.location.pathname}?room=${gameState.roomCode}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1800);
+  };
+
+  const humanUsedColors = new Set(
+    gameState.players
+      .filter((p) => !p.isBot && p.id !== localPlayerId)
+      .map((p) => p.color),
+  );
+
+  return (
+    <div className="fixed inset-0 z-10 pointer-events-none flex items-center p-4 sm:p-6">
+      <aside
+        aria-label="Configuración de sala"
+        className="w-full max-w-[420px] max-h-[calc(100vh-2rem)] overflow-y-auto thin-scroll pointer-events-auto bg-[#faf8f4]/96 border border-stone-900/12 rounded-2xl shadow-lg p-5 sm:p-6 flex flex-col gap-5"
+      >
+        {/* Room Code Header */}
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-stone-500">
+              Sala en línea · {humanCount} conectado{humanCount === 1 ? '' : 's'}
+            </p>
+            <div className="mt-1 flex items-center gap-2.5">
+              <span
+                data-testid="room-code-display"
+                className="font-mono text-2xl font-semibold tracking-[0.2em] text-stone-900 tabular-nums"
+              >
+                {gameState.roomCode}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyCode}
+                aria-label="Copiar código de sala"
+                className="h-8 px-2.5 rounded-lg border border-stone-300 bg-white text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                {copiedCode ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    Copiado
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    Código
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                aria-label="Copiar enlace de invitación"
+                className="h-8 px-2.5 rounded-lg border border-stone-300 bg-white text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    Enlace
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="w-3.5 h-3.5" />
+                    Enlace
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onLeaveRoom}
+            aria-label="Salir de la sala"
+            className="w-9 h-9 rounded-lg border border-stone-300/80 bg-white text-stone-600 hover:text-stone-900 hover:bg-stone-100 flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Player Count Selector (auto-adapts 3D board!) */}
+        <div className="space-y-3 pt-4 border-t border-stone-200">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-stone-800">
+              Cantidad de jugadores
+            </span>
+            <span className="text-xs text-stone-500 tabular-nums">
+              {gameState.targetPlayerCount} lugares
+            </span>
+          </div>
+          <div
+            role="group"
+            aria-label="Cantidad de jugadores"
+            className="grid grid-cols-7 gap-1 p-1 bg-stone-200/75 rounded-xl"
+          >
+            {[2, 3, 4, 5, 6, 7, 8].map((count) => {
+              const disabled = !isHost || count < humanCount;
+              const active = gameState.targetPlayerCount === count;
+              return (
+                <button
+                  key={count}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onUpdateSettings({ targetPlayerCount: count })}
+                  className={`h-9 rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    active
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {count}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Independent Board Selector */}
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-xs font-semibold text-stone-800">
+              Tablero 3D
+            </span>
+            <span className="text-xs text-stone-500">
+              Actual: {gameState.boardArms} brazos
+            </span>
+          </div>
+          <div
+            role="group"
+            aria-label="Tipo de tablero"
+            className="grid grid-cols-5 gap-1 p-1 bg-stone-200/75 rounded-xl"
+          >
+            {(
+              [
+                { id: 'auto', label: 'Auto' },
+                { id: 4, label: '4B' },
+                { id: 5, label: '5B' },
+                { id: 6, label: '6B' },
+                { id: 8, label: '8B' },
+              ] as const
+            ).map((opt) => {
+              const invalid =
+                opt.id !== 'auto' && !allowedArms.includes(opt.id);
+              const disabled = !isHost || invalid;
+              const active = gameState.boardArmsMode === opt.id;
+              return (
+                <button
+                  key={String(opt.id)}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onUpdateSettings({ boardArmsMode: opt.id })}
+                  className={`h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed whitespace-nowrap ${
+                    active
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Board Finish */}
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-xs font-semibold text-stone-800">
+              Acabado
+            </span>
+            <div
+              role="group"
+              aria-label="Acabado del tablero"
+              className="flex items-center gap-1 p-0.5 bg-stone-200/75 rounded-lg"
+            >
+              {(
+                [
+                  { id: 'birch', label: 'Madera' },
+                  { id: 'acrylic', label: 'Acrílico' },
+                  { id: 'walnut', label: 'Nogal' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  disabled={!isHost}
+                  onClick={() => onUpdateSettings({ boardFinish: f.id })}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                    gameState.boardFinish === f.id
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Modern Rules toggles */}
+          <div className="pt-1 flex flex-wrap gap-x-4 gap-y-2">
+            {(
+              [
+                { key: 'centerShortcut', label: 'Atajo central' },
+                { key: 'safeStart', label: 'Salida segura' },
+                { key: 'bonusOnCapture', label: 'Turno extra al comer' },
+              ] as const
+            ).map((rule) => (
+              <label
+                key={rule.key}
+                className="flex items-center gap-2 text-xs text-stone-700 cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  disabled={!isHost}
+                  checked={gameState.rules[rule.key]}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      rules: { [rule.key]: e.target.checked },
+                    })
+                  }
+                  className="w-4 h-4 rounded accent-stone-900 cursor-pointer"
+                />
+                <span>{rule.label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        {/* Player Roster + Color Picker */}
+        <div className="pt-4 border-t border-stone-200 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-stone-800">
+              Jugadores y canicas
+            </span>
+            <span className="text-xs text-stone-500">
+              Los bots ceden lugar al entrar amigos
+            </span>
+          </div>
+
+          <ul className="space-y-1.5">
+            {gameState.players.map((p) => {
+              const pal = MARBLE_PALETTE[p.color];
+              const isMe = p.id === localPlayerId;
+              return (
+                <li
+                  key={p.id}
+                  className="flex items-center justify-between py-1.5 px-2.5 rounded-lg bg-white/80 border border-stone-200/80"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-4 h-4 rounded-full shrink-0 border border-stone-900/20"
+                      style={{ backgroundColor: pal.hex }}
+                      aria-hidden="true"
+                    />
+                    <span className="text-sm font-medium text-stone-900 truncate">
+                      {p.name}
+                    </span>
+                  </div>
+                  <span className="text-xs text-stone-500 whitespace-nowrap shrink-0">
+                    {pal.nameEs}
+                    {isMe ? ' · Tú' : p.isBot ? ' · Bot' : ''}
+                    {p.isHost ? ' · Anfitrión' : ''}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+
+          {/* Own color selector */}
+          {localPlayer && (
+            <div className="pt-1 flex items-center justify-between gap-2">
+              <span className="text-xs text-stone-500">Tu color:</span>
+              <div className="flex items-center gap-1.5">
+                {COLOR_ORDER.map((c) => {
+                  const pal = MARBLE_PALETTE[c];
+                  const takenByHuman = humanUsedColors.has(c);
+                  const selected = localPlayer.color === c;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      disabled={takenByHuman}
+                      onClick={() => onPickColor(c)}
+                      aria-label={`Elegir color ${pal.nameEs}`}
+                      className={`w-6 h-6 rounded-full transition-transform cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
+                        selected
+                          ? 'ring-2 ring-stone-900 ring-offset-2 scale-105'
+                          : 'border border-stone-900/20 hover:scale-110'
+                      }`}
+                      style={{ backgroundColor: pal.hex }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Real-time WebRTC Voice Chat Strip */}
+        <div className="pt-4 border-t border-stone-200 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-stone-800">
+              Chat de voz · {voice.members.length} en llamada
+            </span>
+
+            {!voice.joined ? (
+              <button
+                type="button"
+                onClick={onJoinVoice}
+                className="h-8 px-3 rounded-lg bg-white border border-stone-300 text-xs font-semibold text-stone-800 hover:bg-stone-100 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                Unirse a voz
+              </button>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  aria-label={voice.muted ? 'Activar micrófono' : 'Silenciar micrófono'}
+                  className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1 cursor-pointer ${
+                    voice.muted
+                      ? 'bg-red-50 border-red-200 text-red-700'
+                      : 'bg-white border-stone-300 text-stone-800 hover:bg-stone-100'
+                  }`}
+                >
+                  {voice.muted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                  {voice.muted ? 'Silenciado' : 'Micro'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleDeafen}
+                  aria-label={voice.deafened ? 'Activar audio' : 'Silenciar audio entrante'}
+                  className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer ${
+                    voice.deafened
+                      ? 'bg-amber-50 border-amber-300 text-amber-800'
+                      : 'bg-white border-stone-300 text-stone-700 hover:bg-stone-100'
+                  }`}
+                >
+                  {voice.deafened ? (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  ) : (
+                    <Headphones className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onLeaveVoice}
+                  aria-label="Salir del chat de voz"
+                  className="w-8 h-8 rounded-lg border border-stone-300 bg-white text-stone-600 hover:text-red-700 hover:border-red-200 flex items-center justify-center cursor-pointer"
+                >
+                  <PhoneOff className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {voice.error && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+              {voice.error}
+            </p>
+          )}
+
+          {voice.members.length > 0 && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-stone-600">
+              {voice.members.map((m) => (
+                <span
+                  key={m.playerId}
+                  className={m.speaking ? 'font-semibold text-stone-900' : ''}
+                >
+                  {m.name}
+                  {m.muted ? ' (silenciado)' : m.speaking ? ' (hablando)' : ''}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Start Match CTA */}
+        <div className="pt-2">
+          {isHost ? (
+            <button
+              type="button"
+              data-start="true"
+              onClick={onStartGame}
+              className="w-full h-12 px-5 rounded-xl bg-stone-900 text-white text-sm font-semibold hover:bg-stone-800 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              Iniciar partida
+            </button>
+          ) : (
+            <p className="text-center text-xs font-medium text-stone-500 py-2">
+              Esperando a que el anfitrión inicie la partida…
+            </p>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}

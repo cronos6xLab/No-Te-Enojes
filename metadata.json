@@ -1,0 +1,6 @@
+{
+  "name": "No te Enojes 3D",
+  "description": "Juego clásico mexicano No te Enojes en 3D con tableros dinámicos, multijugador en línea por código de sala, chat de voz y dados del color de tus canicas.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
