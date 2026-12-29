@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Play, Plus, Users } from 'lucide-react';
+import { ArrowRight, LogOut, Play, Plus, Users } from 'lucide-react';
 import type { BoardArms, BoardFinish } from '../game/types';
 import { TitleEmblem } from './TitleEmblem';
 
@@ -14,6 +14,8 @@ interface TitleScreenProps {
   onQuickPlay: () => void;
   onCreateOnlineRoom: () => void;
   onJoinOnlineRoom: (code: string) => void;
+  signedInLabel: string | null;
+  onSignOut: () => void;
   errorMessage: string | null;
   connecting: boolean;
 }
@@ -29,6 +31,8 @@ export function TitleScreen({
   onQuickPlay,
   onCreateOnlineRoom,
   onJoinOnlineRoom,
+  signedInLabel,
+  onSignOut,
   errorMessage,
   connecting,
 }: TitleScreenProps) {
@@ -160,6 +164,22 @@ export function TitleScreen({
             >
               {displayError}
             </p>
+          )}
+
+          {signedInLabel && (
+            <div className="mt-3.5 flex items-center justify-between gap-2 text-xs text-stone-600 bg-stone-100/90 border border-stone-200/80 rounded-xl px-3 py-2">
+              <span className="truncate">
+                Online como <strong className="font-semibold text-stone-900">{signedInLabel}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="inline-flex items-center gap-1 text-stone-500 hover:text-stone-900 font-medium cursor-pointer shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Salir
+              </button>
+            </div>
           )}
 
           {/* Minimalist live 3D board showcase switcher */}

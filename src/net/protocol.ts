@@ -43,3 +43,11 @@ export type ServerMessage =
   | { type: 'rtc:offer'; fromPlayerId: string; sdp: RTCSessionDescriptionInit }
   | { type: 'rtc:answer'; fromPlayerId: string; sdp: RTCSessionDescriptionInit }
   | { type: 'rtc:ice'; fromPlayerId: string; candidate: RTCIceCandidateInit };
+
+export interface MultiplayerTransport {
+  connect(): Promise<void>;
+  send(msg: ClientMessage): void;
+  onMessage(handler: (msg: ServerMessage) => void): () => void;
+  disconnect(): void;
+}
+

@@ -1,0 +1,233 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Online Game Room",
+      "description": "An active multiplayer No te Enojes 3D room identified by a 5-character room code, containing lobby configuration, seat roster, marble positions, and turn state. Contains zero PII.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[A-Z0-9]{5}$",
+          "description": "Unique 5-character uppercase room invite code matching the document ID."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the current room host."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Strictly bounded array (1..8) of Firebase Auth UIDs for human members currently seated in the room."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["lobby", "playing", "finished"],
+          "description": "Lifecycle state of the room. 'finished' is terminal and immutable."
+        },
+        "targetPlayerCount": {
+          "type": "integer",
+          "description": "Target seat count (2..8)."
+        },
+        "boardArmsMode": {
+          "type": "string",
+          "enum": ["auto", "4", "5", "6", "8"],
+          "description": "Board geometry mode: automatic from player count or manually chosen arm count."
+        },
+        "boardArms": {
+          "type": "integer",
+          "enum": [4, 5, 6, 8],
+          "description": "Resolved 3D board arm count."
+        },
+        "boardFinish": {
+          "type": "string",
+          "enum": ["birch", "acrylic", "walnut"],
+          "description": "Selected 3D surface material finish."
+        },
+        "rules": {
+          "type": "object",
+          "description": "Boolean game rules map: centerShortcut, safeStart, bonusOnCapture."
+        },
+        "players": {
+          "type": "array",
+          "description": "Bounded list (2..8) of player seat maps (human UIDs and bot IDs, display names, marble colors, stats)."
+        },
+        "marbles": {
+          "type": "array",
+          "description": "Bounded list (10..40) of marble position maps across base, track, center, and meta zones."
+        },
+        "currentPlayerIndex": {
+          "type": "integer",
+          "description": "Zero-based index into players for the currently active turn."
+        },
+        "turnPhase": {
+          "type": "string",
+          "enum": ["waiting_roll", "rolling", "choosing_move", "finished"],
+          "description": "Current turn sub-phase."
+        },
+        "diceValue": {
+          "type": "integer",
+          "description": "Current rolled die face value (1..6)."
+        },
+        "diceRollSeq": {
+          "type": "integer",
+          "description": "Monotonic dice roll counter for triggering 3D roll animations."
+        },
+        "consecutiveSixes": {
+          "type": "integer",
+          "description": "Consecutive 6 rolls in the active turn (0..3)."
+        },
+        "validMoves": {
+          "type": "array",
+          "description": "Bounded list (0..40) of legal MoveOption maps for the current roll."
+        },
+        "lastMove": {
+          "type": "object",
+          "description": "Nullable map describing the most recent move and optional capture animation."
+        },
+        "winnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Nullable player ID of the match winner once status reaches finished."
+        },
+        "turnCount": {
+          "type": "integer",
+          "description": "Total elapsed turn counter (>= 1)."
+        },
+        "statusMessage": {
+          "type": "string",
+          "maxLength": 180,
+          "description": "Short Spanish status banner text shown in HUD."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of room creation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest state update."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "memberUids",
+        "status",
+        "targetPlayerCount",
+        "boardArmsMode",
+        "boardArms",
+        "boardFinish",
+        "rules",
+        "players",
+        "marbles",
+        "currentPlayerIndex",
+        "turnPhase",
+        "diceValue",
+        "diceRollSeq",
+        "consecutiveSixes",
+        "validMoves",
+        "lastMove",
+        "winnerId",
+        "turnCount",
+        "statusMessage",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VoiceMember": {
+      "title": "Voice Chat Roster Entry",
+      "description": "Presence and mute state for a seated room member currently connected to WebRTC voice chat.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[A-Z0-9]{5}$",
+          "description": "Parent room code matching the subcollection path."
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the voice participant matching the document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Short in-game display name."
+        },
+        "muted": {
+          "type": "boolean",
+          "description": "Whether the participant's microphone is muted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest voice state update."
+        }
+      },
+      "required": ["roomCode", "uid", "name", "muted", "updatedAt"]
+    },
+    "RtcSignal": {
+      "title": "WebRTC Signaling Message",
+      "description": "Ephemeral peer-to-peer WebRTC SDP offer/answer or ICE candidate exchanged between two seated room members.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[A-Z0-9]{5}$",
+          "description": "Parent room code matching the subcollection path."
+        },
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Sender Firebase Auth UID (must equal request.auth.uid)."
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Recipient Firebase Auth UID (must be a member of the parent room)."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["offer", "answer", "ice"],
+          "description": "WebRTC signaling payload type."
+        },
+        "payload": {
+          "type": "object",
+          "description": "Structured native map containing SDP (type, sdp) or ICE candidate (candidate, sdpMid, sdpMLineIndex)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of signal creation."
+        }
+      },
+      "required": ["roomCode", "fromUid", "toUid", "kind", "payload", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Active multiplayer game rooms keyed by 5-character uppercase room code."
+    },
+    "/rooms/{roomCode}/voice/{memberUid}": {
+      "schema": { "$ref": "#/entities/VoiceMember" },
+      "description": "Active voice chat roster entries scoped to a parent game room."
+    },
+    "/rooms/{roomCode}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/RtcSignal" },
+      "description": "Ephemeral WebRTC offer/answer/ICE signaling envelopes scoped to a parent game room."
+    }
+  }
+}

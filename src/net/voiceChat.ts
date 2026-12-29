@@ -1,5 +1,8 @@
-import type { MultiplayerClient } from './multiplayerClient';
-import type { ServerMessage, VoiceRosterMember } from './protocol';
+import type {
+  MultiplayerTransport,
+  ServerMessage,
+  VoiceRosterMember,
+} from './protocol';
 
 export interface VoiceStatusSnapshot {
   joined: boolean;
@@ -16,7 +19,7 @@ const ICE_SERVERS: RTCIceServer[] = [
 ];
 
 export class VoiceChatManager {
-  private client: MultiplayerClient;
+  private client: MultiplayerTransport;
   private localPlayerId: string | null = null;
   private localStream: MediaStream | null = null;
   private peers = new Map<string, RTCPeerConnection>();
@@ -38,7 +41,7 @@ export class VoiceChatManager {
   private onChange: (snapshot: VoiceStatusSnapshot) => void;
 
   constructor(
-    client: MultiplayerClient,
+    client: MultiplayerTransport,
     onChange: (snapshot: VoiceStatusSnapshot) => void,
   ) {
     this.client = client;
