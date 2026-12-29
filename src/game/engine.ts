@@ -29,15 +29,30 @@ export function getTrackLength(arms: BoardArms): number {
 }
 
 export function getPlayerStartTrackIndex(armIndex: number): number {
-  return armIndex * HOLES_PER_ARM + 9;
+  // Player's RIGHT outer corner when seated behind their base looking toward center
+  return armIndex * HOLES_PER_ARM + 5;
 }
 
 export function getPlayerMetaEntryTrackIndex(armIndex: number): number {
   return armIndex * HOLES_PER_ARM + 7;
 }
 
-export function getPlayerHomeCornerTrackIndex(armIndex: number): number {
-  return armIndex * HOLES_PER_ARM;
+export function getPlayerHomeCornerTrackIndex(
+  armIndex: number,
+  arms: BoardArms,
+): number {
+  // Inner corner on the player's LEFT side, feeding directly up their home arm toward Meta
+  return ((armIndex + 1) % arms) * HOLES_PER_ARM;
+}
+
+export function getTrackIndexAtProgress(
+  armIndex: number,
+  progress: number,
+  arms: BoardArms,
+): number {
+  const len = getTrackLength(arms);
+  const start = getPlayerStartTrackIndex(armIndex);
+  return ((start - progress) % len + len) % len;
 }
 
 export function getTrackProgress(
@@ -47,7 +62,7 @@ export function getTrackProgress(
 ): number {
   const len = getTrackLength(arms);
   const start = getPlayerStartTrackIndex(armIndex);
-  return ((trackIndex - start) % len + len) % len;
+  return ((start - trackIndex) % len + len) % len;
 }
 
 export function createInitialPlayers(
@@ -198,11 +213,12 @@ export function isProtectedOnStart(
 /**
  * Computes every legal move for the active player given a rolled die value (1..6).
  * Rules:
- *  - Base exit: roll 1 or 6 places marble on player's Salida (startTrackIdx),
+ *  - Base exit: roll 1 or 6 places marble on player's right-side Salida (arm*14 + 5),
  *    unless own marble occupies Salida (can capture enemy if safeStart allows).
- *  - Track advance: clockwise around perimeter; turns into own Meta lane after
- *    passing outer-center Meta entrance (progress = trackLength - 1).
- *    Exact count required in Meta; cannot jump over own marbles inside Meta.
+ *  - Track advance: to the player's right (counter-clockwise around perimeter); turns
+ *    into own Meta lane after passing outer-center Meta entrance (progress = trackLen - 2).
+ *    A marble may NEVER jump over or land on another marble of its own color (on the
+ *    track, entering Meta, or inside Meta). Exact count required in Meta.
  *  - Center shortcut (when enabled):
  *      * Enter Centro: ONLY when the marble is already standing on an Inner Corner
  *        (idx % 14 === 0) AND the player rolls exactly 1.
@@ -256,7 +272,10 @@ export function getValidMoves(
       if (diceValue === 1) {
         for (let offset = 0; offset < state.boardArms; offset++) {
           const targetArm = (player.armIndex + offset) % state.boardArms;
-          const cornerIdx = getPlayerHomeCornerTrackIndex(targetArm);
+          const cornerIdx = getPlayerHomeCornerTrackIndex(
+            targetArm,
+            state.boardArms,
+          );
           const occupant = findMarbleAt(state.marbles, 'track', cornerIdx);
           if (!occupant || occupant.playerId !== playerId) {
             const blockedBySafe =
@@ -318,25 +337,38 @@ export function getValidMoves(
       const targetProgress = progress + diceValue;
 
       // 4A. Standard track / Meta entry move
-      // Outer-center Meta entrance (+7) is at progress = trackLen - 2 (since Salida is +9).
+      // Outer-center Meta entrance (+7) is at progress = trackLen - 2 (since Salida is +5 and travel is rightward / -1).
       const metaEntryProgress = trackLen - 2;
       if (targetProgress <= metaEntryProgress) {
-        const targetTrack = (startIdx + targetProgress) % trackLen;
+        let blockedByOwn = false;
+        const path: Array<{ zone: 'track'; index: number }> = [];
+        for (let s = 1; s <= diceValue; s++) {
+          const stepTrack = getTrackIndexAtProgress(
+            player.armIndex,
+            progress + s,
+            state.boardArms,
+          );
+          const stepOccupant = findMarbleAt(state.marbles, 'track', stepTrack);
+          // Cannot jump over or land on a marble of your own color
+          if (stepOccupant?.playerId === playerId) {
+            blockedByOwn = true;
+            break;
+          }
+          path.push({ zone: 'track', index: stepTrack });
+        }
+
+        const targetTrack = getTrackIndexAtProgress(
+          player.armIndex,
+          targetProgress,
+          state.boardArms,
+        );
         const occupant = findMarbleAt(state.marbles, 'track', targetTrack);
-        const ownBlock = occupant?.playerId === playerId;
         const enemyProtected =
           occupant != null &&
           occupant.playerId !== playerId &&
           isProtectedOnStart(state, occupant);
 
-        if (!ownBlock && !enemyProtected) {
-          const path: Array<{ zone: 'track'; index: number }> = [];
-          for (let s = 1; s <= diceValue; s++) {
-            path.push({
-              zone: 'track',
-              index: (startIdx + progress + s) % trackLen,
-            });
-          }
+        if (!blockedByOwn && !enemyProtected) {
           moves.push({
             id: `${marble.id}->track-${targetTrack}`,
             marbleId: marble.id,
@@ -357,14 +389,26 @@ export function getValidMoves(
           let blocked = false;
           const path: Array<{ zone: 'track' | 'meta'; index: number }> = [];
           for (let p = progress + 1; p <= metaEntryProgress; p++) {
-            path.push({ zone: 'track', index: (startIdx + p) % trackLen });
-          }
-          for (let m = 0; m <= metaIndex; m++) {
-            if (findMarbleAt(state.marbles, 'meta', m, playerId)) {
+            const stepTrack = getTrackIndexAtProgress(
+              player.armIndex,
+              p,
+              state.boardArms,
+            );
+            const stepOccupant = findMarbleAt(state.marbles, 'track', stepTrack);
+            if (stepOccupant?.playerId === playerId) {
               blocked = true;
               break;
             }
-            path.push({ zone: 'meta', index: m });
+            path.push({ zone: 'track', index: stepTrack });
+          }
+          if (!blocked) {
+            for (let m = 0; m <= metaIndex; m++) {
+              if (findMarbleAt(state.marbles, 'meta', m, playerId)) {
+                blocked = true;
+                break;
+              }
+              path.push({ zone: 'meta', index: m });
+            }
           }
           if (!blocked) {
             moves.push({
@@ -666,7 +710,10 @@ export function chooseBotMove(state: GameState): MoveOption | null {
 
     // Exiting Center right into home arm is massive value; avoid going backwards unless capturing
     if (move.kind === 'exit_center') {
-      const homeCornerIdx = getPlayerHomeCornerTrackIndex(player.armIndex);
+      const homeCornerIdx = getPlayerHomeCornerTrackIndex(
+        player.armIndex,
+        state.boardArms,
+      );
       if (move.toIndex === homeCornerIdx) {
         score += 115;
       } else if (move.capturesMarbleId) {

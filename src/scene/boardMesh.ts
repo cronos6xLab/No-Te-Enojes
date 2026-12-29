@@ -287,8 +287,8 @@ export function buildBoardRig(
     baseStrip.position.set(ux * rBase, topY + 0.012, uz * rBase);
     group.add(baseStrip);
 
-    // Colored Salida ring at outer-right track corner (arm*14 + 9)
-    const salidaPt = layout.track[arm * HOLES_PER_ARM + 9];
+    // Colored Salida ring at player's right outer track corner (arm*14 + 5)
+    const salidaPt = layout.track[arm * HOLES_PER_ARM + 5];
     const salidaRing = new THREE.Mesh(salidaRingGeo, laneMat);
     salidaRing.rotation.x = -Math.PI / 2;
     salidaRing.position.set(salidaPt.x, topY + 0.014, salidaPt.z);

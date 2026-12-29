@@ -70,7 +70,11 @@ function describeMove(move: MoveOption, gameState: GameState): string {
   if (move.kind === 'exit_center') {
     const isHomeCorner =
       activePlayer != null &&
-      move.toIndex === getPlayerHomeCornerTrackIndex(activePlayer.armIndex);
+      move.toIndex ===
+        getPlayerHomeCornerTrackIndex(
+          activePlayer.armIndex,
+          gameState.boardArms,
+        );
     const cornerNum = Math.floor(move.toIndex / HOLES_PER_ARM) + 1;
     if (isHomeCorner) {
       return victim

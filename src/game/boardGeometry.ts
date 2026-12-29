@@ -109,14 +109,14 @@ export function getBoardDimensions(arms: BoardArms): BoardDimensions {
  *   rightward unit vector v = (cos(a), sin(a))
  *
  * Per-arm track indices (14 per arm):
- *   0       : Inner corner shortcut valley between arm k-1 and arm k
- *   1..4    : Left rail going outward toward arm k tip
- *   5       : Outer-left corner (aligned with base[0])
- *   6       : Outer mid-left (aligned with base[1])
+ *   0       : Inner corner shortcut valley on player's right (between arm k-1 and arm k)
+ *   1..4    : Player's right rail (-laneOffset, going inward 4->1 when advancing right)
+ *   5       : Player's right outer corner / Salida (aligned with base[0])
+ *   6       : Outer mid-right (aligned with base[1])
  *   7       : Outer-center / Meta entrance (aligned with base[2] and Meta lane)
- *   8       : Outer mid-right (aligned with base[3])
- *   9       : Outer-right corner / Salida (aligned with base[4])
- *   10..13  : Right rail going inward toward center hub
+ *   8       : Outer mid-left (aligned with base[3])
+ *   9       : Player's left outer corner (aligned with base[4])
+ *   10..13  : Player's left rail (+laneOffset, going outward 13->10 toward Meta)
  */
 export function buildBoardLayout(arms: BoardArms): BoardLayout {
   const dims = getBoardDimensions(arms);

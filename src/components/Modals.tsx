@@ -101,22 +101,25 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
           <li>
             <strong className="text-stone-900">01. Objetivo:</strong> Lleva tus{' '}
             <strong className="text-stone-900">5 canicas</strong> desde tu base,
-            recorre el tablero en sentido horario y acomódalas dentro de tu
-            carril de Meta.
+            avanza hacia la derecha (sentido antihorario) alrededor del tablero
+            y acomódalas dentro de tu carril de Meta.
           </li>
           <li>
-            <strong className="text-stone-900">02. Salida (1 o 6):</strong> Para
-            sacar una canica de casa a tu casilla de salida debes tirar{' '}
+            <strong className="text-stone-900">02. Salida por la derecha (1 o 6):</strong>{' '}
+            Para sacar una canica de casa a tu casilla de salida (anillo de tu
+            color a la derecha) debes tirar{' '}
             <strong className="text-stone-900">1</strong> o{' '}
             <strong className="text-stone-900">6</strong> con el dado de tu
             color. Sacar <strong className="text-stone-900">6</strong> otorga un
             turno extra (tres 6 seguidos ceden el turno).
           </li>
           <li>
-            <strong className="text-stone-900">03. Comer canicas:</strong> Al
-            caer en la casilla de un rival, su canica regresa a su base. Con las
-            reglas modernas activas, comer otorga un turno extra y las casillas
-            de salida protegen a su dueño.
+            <strong className="text-stone-900">03. Bloqueo propio y comidas:</strong>{' '}
+            Nunca puedes saltar sobre canicas de tu{' '}
+            <strong className="text-stone-900">propio color</strong> ni caer en
+            su misma casilla. Al caer exactamente sobre un rival, su canica
+            regresa a su base (las salidas protegen a su dueño y comer da turno
+            extra).
           </li>
           <li>
             <strong className="text-stone-900">04. Atajo del Centro (solo con 1):</strong>{' '}
@@ -129,8 +132,8 @@ export function RulesModal({ onClose }: { onClose: () => void }) {
           </li>
           <li>
             <strong className="text-stone-900">05. Llegada exacta:</strong>{' '}
-            Para entrar a los 5 espacios de tu Meta necesitas cuenta exacta y no
-            puedes saltar sobre tus propias canicas dentro de Meta.
+            Para entrar a los 5 espacios de tu Meta necesitas cuenta exacta, sin
+            saltar tus propias canicas en el camino ni dentro de Meta.
           </li>
         </ol>
 

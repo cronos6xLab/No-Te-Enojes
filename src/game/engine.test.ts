@@ -12,6 +12,7 @@ import {
   chooseBotMove,
   createGameState,
   getDistinctTacticalMoves,
+  getPlayerHomeCornerTrackIndex,
   getPlayerMetaEntryTrackIndex,
   getPlayerStartTrackIndex,
   getTrackLength,
@@ -76,11 +77,12 @@ test('exiting base requires rolling 1 or 6 and grants extra turn on 6', () => {
   assert.equal(afterThree.currentPlayerIndex, 1);
   assert.equal(afterThree.validMoves.length, 0);
 
-  // Rolling 6 allows exiting base onto Salida (arm*14 + 9)
+  // Rolling 6 allows exiting base onto right-side Salida (arm*14 + 5)
   const afterSix = rollDiceInState(state, 6);
   assert.equal(afterSix.turnPhase, 'choosing_move');
   assert.equal(afterSix.validMoves.length, MARBLES_PER_PLAYER);
   assert.equal(afterSix.validMoves[0].kind, 'exit_base');
+  assert.equal(afterSix.validMoves[0].toIndex, armStart(p1.armIndex));
   assert.equal(afterSix.validMoves[0].toIndex, getPlayerStartTrackIndex(p1.armIndex));
   // Distinct tactical moves collapse identical base exits into 1 clean choice
   assert.equal(getDistinctTacticalMoves(afterSix.validMoves).length, 1);
@@ -92,7 +94,23 @@ test('exiting base requires rolling 1 or 6 and grants extra turn on 6', () => {
   const marble = moved.marbles.find((m) => m.id === afterSix.validMoves[0].marbleId)!;
   assert.equal(marble.zone, 'track');
   assert.equal(marble.index, getPlayerStartTrackIndex(p1.armIndex));
+
+  // Advancing from Salida moves to the player's right (5 -> 4 -> 3 -> 2 -> 1 -> 0 -> 55)
+  const afterRollSix = rollDiceInState(moved, 6);
+  const advanceMove = afterRollSix.validMoves.find(
+    (m) => m.marbleId === marble.id && m.kind === 'advance',
+  );
+  assert.ok(advanceMove, 'Expected rightward advance from Salida');
+  assert.equal(advanceMove.toIndex, 55);
+  assert.deepEqual(
+    advanceMove.path.map((p) => p.index),
+    [4, 3, 2, 1, 0, 55],
+  );
 });
+
+function armStart(armIndex: number): number {
+  return armIndex * HOLES_PER_ARM + 5;
+}
 
 test('capturing opponent marble returns victim to base and grants bonus turn', () => {
   let state = createGameState({
@@ -103,10 +121,10 @@ test('capturing opponent marble returns victim to base and grants bonus turn', (
   const p1 = state.players[0];
   const p2 = state.players[1];
 
-  // Place p1 marble at track 11 and p2 marble at track 15 (non-start tile)
+  // Advancing rightward (-1): place p1 at track 25 and p2 at track 21 (non-start tile)
   state.marbles = state.marbles.map((m) => {
-    if (m.id === `${p1.id}-m0`) return { ...m, zone: 'track', index: 11 };
-    if (m.id === `${p2.id}-m0`) return { ...m, zone: 'track', index: 15 };
+    if (m.id === `${p1.id}-m0`) return { ...m, zone: 'track', index: 25 };
+    if (m.id === `${p2.id}-m0`) return { ...m, zone: 'track', index: 21 };
     return m;
   });
 
@@ -122,6 +140,64 @@ test('capturing opponent marble returns victim to base and grants bonus turn', (
   assert.equal(afterCapture.currentPlayerIndex, 0);
 });
 
+test('cannot jump over or land on own-color marbles on track or when entering Meta, while jumping rivals stays legal', () => {
+  const state = createGameState({
+    roomCode: 'BLK01',
+    targetPlayerCount: 2,
+    status: 'playing',
+  });
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+
+  // Put p1-m0 at 5 (Salida), p1-m1 at 3 (two steps right), and p2-m0 at 2 (rival)
+  state.marbles = state.marbles.map((m) => {
+    if (m.id === `${p1.id}-m0`) return { ...m, zone: 'track', index: 5 };
+    if (m.id === `${p1.id}-m1`) return { ...m, zone: 'track', index: 3 };
+    if (m.id === `${p2.id}-m0`) return { ...m, zone: 'track', index: 2 };
+    return m;
+  });
+
+  // p1-m0 rolling 4 would jump over own marble p1-m1 at index 3 -> MUST BE BLOCKED!
+  const moves4 = getValidMoves(state, p1.id, 4);
+  assert.equal(
+    moves4.some((m) => m.marbleId === `${p1.id}-m0`),
+    false,
+    'Must NOT jump over own marble on the track',
+  );
+  // p1-m1 rolling 4 jumps over rival p2-m0 at index 2 -> MUST BE ALLOWED (3 -> 2 -> 1 -> 0 -> 55)
+  const m1JumpRival = moves4.find((m) => m.marbleId === `${p1.id}-m1`);
+  assert.ok(m1JumpRival, 'Jumping over a rival marble should remain legal');
+  assert.equal(m1JumpRival.toIndex, 55);
+
+  // p1-m0 rolling 2 would land on own marble p1-m1 at index 3 -> MUST BE BLOCKED!
+  const moves2 = getValidMoves(state, p1.id, 2);
+  assert.equal(
+    moves2.some((m) => m.marbleId === `${p1.id}-m0`),
+    false,
+    'Must NOT land on own marble',
+  );
+
+  // p1-m0 rolling 1 moves cleanly to index 4 (before own marble at 3)
+  const moves1 = getValidMoves(state, p1.id, 1);
+  assert.ok(
+    moves1.some((m) => m.marbleId === `${p1.id}-m0` && m.toIndex === 4),
+    'Advancing to an empty space before own marble should be allowed',
+  );
+
+  // Entering Meta: put p1-m0 at 9 and own p1-m1 blocking Meta entrance at 7 -> rolling 4 cannot jump over p1-m1 into Meta!
+  state.marbles = state.marbles.map((m) => {
+    if (m.id === `${p1.id}-m0`) return { ...m, zone: 'track', index: 9 };
+    if (m.id === `${p1.id}-m1`) return { ...m, zone: 'track', index: 7 };
+    return m;
+  });
+  const metaBlockedMoves = getValidMoves(state, p1.id, 4);
+  assert.equal(
+    metaBlockedMoves.some((m) => m.marbleId === `${p1.id}-m0`),
+    false,
+    'Must NOT jump over own marble on track when entering Meta',
+  );
+});
+
 test('center shortcut strictly requires standing on an inner corner and rolling 1 to enter, and strictly rolling 1 to exit', () => {
   let state = createGameState({
     roomCode: 'CTR01',
@@ -130,9 +206,9 @@ test('center shortcut strictly requires standing on an inner corner and rolling 
   });
   const p1 = state.players[0];
 
-  // 1. Approaching inner corner 14 from track 13 with a roll of 2 MUST NOT allow entering Centro
+  // 1. Approaching inner corner 14 from track 15 (moving rightward) with a roll of 2 MUST NOT allow entering Centro
   state.marbles = state.marbles.map((m) =>
-    m.id === `${p1.id}-m0` ? { ...m, zone: 'track', index: 13 } : m,
+    m.id === `${p1.id}-m0` ? { ...m, zone: 'track', index: 15 } : m,
   );
   const approachingMoves = getValidMoves(state, p1.id, 2);
   assert.equal(
@@ -160,6 +236,7 @@ test('center shortcut strictly requires standing on an inner corner and rolling 
   );
   assert.ok(enterCenter, 'Should offer entering Centro when on inner corner with roll 1');
   assert.ok(advanceFromCorner, 'Should also offer normal 1-step advance along track');
+  assert.equal(advanceFromCorner.toIndex, 13, 'Advancing rightward from corner 14 moves to 13');
 
   state = rollDiceInState(state, 1);
   state = applyMoveInState(state, enterCenter.id);
@@ -174,12 +251,17 @@ test('center shortcut strictly requires standing on an inner corner and rolling 
     'Must NOT exit Centro with 6 (only with 1)',
   );
 
-  // 5. Rolling 1 while in Centro allows exiting to home corner (0) first, plus other corners
+  // 5. Rolling 1 while in Centro allows exiting to home corner (14 for arm 0 on 4-arm board) first, plus other corners
   const exitMoves = getValidMoves(state, p1.id, 1).filter(
     (m) => m.kind === 'exit_center',
   );
   assert.equal(exitMoves.length, 4, 'Should offer all 4 inner corners on 4-arm board');
-  assert.equal(exitMoves[0].toIndex, 0, 'Home inner corner must be listed first');
+  assert.equal(
+    exitMoves[0].toIndex,
+    getPlayerHomeCornerTrackIndex(p1.armIndex, state.boardArms),
+    'Home inner corner must be listed first',
+  );
+  assert.equal(exitMoves[0].toIndex, 14);
 });
 
 test('exact Meta entry triggers victory on 5th marble', () => {
