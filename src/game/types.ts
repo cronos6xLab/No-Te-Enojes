@@ -223,6 +223,13 @@ export function normalizeHexColor(raw: string | null | undefined): string | null
   return withHash.toUpperCase();
 }
 
+export const MAX_ROOM_NAME_LENGTH = 28;
+
+export function sanitizeRoomName(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_ROOM_NAME_LENGTH);
+}
+
 function clampByte(n: number): number {
   return Math.max(0, Math.min(255, Math.round(n)));
 }
@@ -319,6 +326,47 @@ export function getPlayerColorKey(
   return custom ? `custom:${custom}` : player.color;
 }
 
+export type CaptureVfxStyle =
+  | 'lightning'
+  | 'flame'
+  | 'tidal'
+  | 'vine'
+  | 'void'
+  | 'solar'
+  | 'frost'
+  | 'nova'
+  | 'celestial'
+  | 'eclipse';
+
+const COLOR_TO_CAPTURE_VFX: Record<MarbleColorId, CaptureVfxStyle> = {
+  yellow: 'lightning',
+  gold: 'lightning',
+  red: 'flame',
+  crimson: 'flame',
+  blue: 'tidal',
+  indigo: 'tidal',
+  green: 'vine',
+  emerald: 'vine',
+  purple: 'void',
+  orange: 'solar',
+  turquoise: 'frost',
+  pink: 'nova',
+  white: 'celestial',
+  black: 'eclipse',
+};
+
+/**
+ * Resolves the signature 3D capture animation style for each marble color.
+ * Custom hex colors receive an electric lightning strike tinted in their custom color.
+ */
+export function getCaptureVfxStyle(
+  color: MarbleColorId,
+  customHex?: string | null,
+): CaptureVfxStyle {
+  if (normalizeHexColor(customHex)) return 'lightning';
+  return COLOR_TO_CAPTURE_VFX[color] ?? 'lightning';
+}
+
 export const MARBLES_PER_PLAYER = 5;
 export const HOLES_PER_ARM = 14;
 
@@ -394,6 +442,7 @@ export interface LastMoveEvent {
 
 export interface GameState {
   roomCode: string;
+  roomName?: string;
   status: 'lobby' | 'playing' | 'finished';
   targetPlayerCount: number; // 2..8
   boardArmsMode: 'auto' | BoardArms;

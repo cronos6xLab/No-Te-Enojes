@@ -80,6 +80,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'roomCode',
+          'roomName',
           'hostUid',
           'memberUids',
           'status',
@@ -106,6 +107,7 @@ service cloud.firestore {
         data.roomCode is string &&
         data.roomCode == roomCode &&
         isValidRoomCode(data.roomCode) &&
+        (!('roomName' in data) || (data.roomName is string && data.roomName.size() <= 32)) &&
         isValidId(data.hostUid) &&
         data.memberUids is list &&
         data.memberUids.size() >= 1 &&
@@ -254,6 +256,7 @@ service cloud.firestore {
         incoming().hostUid == existing().hostUid &&
         incoming().memberUids == existing().memberUids &&
         incoming().diff(existing()).affectedKeys().hasOnly([
+          'roomName',
           'targetPlayerCount',
           'boardArmsMode',
           'boardArms',

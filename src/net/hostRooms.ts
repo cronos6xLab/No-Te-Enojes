@@ -1,7 +1,9 @@
 import type { BoardArms, GameState } from '../game/types';
+import { sanitizeRoomName } from '../game/types';
 
 export interface SavedHostRoom {
   roomCode: string;
+  roomName?: string;
   boardArms: BoardArms;
   targetPlayerCount: number;
   humanCount: number;
@@ -12,6 +14,7 @@ export interface SavedHostRoom {
 }
 
 const STORAGE_KEY = 'nte3d_created_rooms_v1';
+const PLAYER_NAME_STORAGE_KEY = 'nte3d_player_name_v1';
 const MAX_SAVED_ROOMS = 12;
 const ROOM_CODE_RE = /^[A-Z0-9]{5}$/;
 
@@ -27,6 +30,32 @@ export function normalizeRoomCode(code: string): string {
   return code.toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
 }
 
+export function loadSavedPlayerName(fallback = 'Jugador 1'): string {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(PLAYER_NAME_STORAGE_KEY);
+    if (typeof raw !== 'string') return fallback;
+    const clean = raw.trim().slice(0, 18);
+    return clean.length > 0 ? clean : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function savePlayerName(name: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const trimmed = name.trim().slice(0, 18);
+    if (trimmed.length > 0) {
+      window.localStorage.setItem(PLAYER_NAME_STORAGE_KEY, trimmed);
+    } else {
+      window.localStorage.removeItem(PLAYER_NAME_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 export function upsertHostRoom(
   list: SavedHostRoom[],
   entry: SavedHostRoom,
@@ -36,9 +65,14 @@ export function upsertHostRoom(
   if (!ROOM_CODE_RE.test(code)) return list;
 
   const existing = list.find((r) => r.roomCode === code);
+  const resolvedName =
+    entry.roomName !== undefined
+      ? sanitizeRoomName(entry.roomName)
+      : sanitizeRoomName(existing?.roomName);
   const merged: SavedHostRoom = {
     ...entry,
     roomCode: code,
+    roomName: resolvedName,
     createdAt: existing ? Math.min(existing.createdAt, entry.createdAt) : entry.createdAt,
   };
 
@@ -65,6 +99,7 @@ export function syncHostRoomFromState(
   const humanCount = state.players.filter((p) => !p.isBot).length;
   return upsertHostRoom(list, {
     roomCode: state.roomCode,
+    roomName: sanitizeRoomName(state.roomName),
     boardArms: state.boardArms,
     targetPlayerCount: state.targetPlayerCount,
     humanCount,
@@ -109,6 +144,7 @@ export function reconcileHydratedRooms(
     const humanCount = live.state.players.filter((p) => !p.isBot).length;
     result.push({
       ...item,
+      roomName: sanitizeRoomName(live.state.roomName),
       boardArms: live.state.boardArms,
       targetPlayerCount: live.state.targetPlayerCount,
       humanCount,
@@ -148,6 +184,8 @@ export function loadSavedHostRooms(): SavedHostRoom[] {
       }
       cleaned.push({
         roomCode: code,
+        roomName:
+          typeof obj.roomName === 'string' ? sanitizeRoomName(obj.roomName) : '',
         boardArms: obj.boardArms,
         targetPlayerCount: Math.max(2, Math.min(8, Math.round(targetPlayerCount))),
         humanCount: Math.max(1, Math.min(8, Math.round(humanCount))),

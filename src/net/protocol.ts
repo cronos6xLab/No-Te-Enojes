@@ -10,6 +10,7 @@ export type ClientMessage =
   | {
       type: 'room:create';
       playerName: string;
+      roomName?: string;
       targetPlayerCount?: number;
       boardArmsMode?: 'auto' | BoardArms;
       boardFinish?: BoardFinish;
@@ -20,6 +21,7 @@ export type ClientMessage =
   | { type: 'room:leave' }
   | {
       type: 'room:settings';
+      roomName?: string;
       targetPlayerCount?: number;
       boardArmsMode?: 'auto' | BoardArms;
       boardFinish?: BoardFinish;

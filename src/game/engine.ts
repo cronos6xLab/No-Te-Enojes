@@ -17,6 +17,7 @@ import {
   HOLES_PER_ARM,
   MARBLES_PER_PLAYER,
   normalizeHexColor,
+  sanitizeRoomName,
 } from './types';
 
 export const DEFAULT_RULES: GameRulesConfig = {
@@ -121,6 +122,7 @@ export function createMarblesForPlayers(players: PlayerState[]): MarbleState[] {
 
 export function createGameState(options: {
   roomCode: string;
+  roomName?: string;
   targetPlayerCount?: number;
   boardArmsMode?: 'auto' | BoardArms;
   boardFinish?: BoardFinish;
@@ -142,6 +144,7 @@ export function createGameState(options: {
 
   return {
     roomCode: options.roomCode,
+    roomName: sanitizeRoomName(options.roomName),
     status,
     targetPlayerCount,
     boardArmsMode,
@@ -779,6 +782,7 @@ export function chooseBotMove(state: GameState): MoveOption | null {
 export function changeLobbySettings(
   state: GameState,
   patch: {
+    roomName?: string;
     targetPlayerCount?: number;
     boardArmsMode?: 'auto' | BoardArms;
     boardFinish?: BoardFinish;
@@ -786,6 +790,11 @@ export function changeLobbySettings(
   },
 ): GameState {
   if (state.status !== 'lobby') return state;
+
+  const roomName =
+    patch.roomName !== undefined
+      ? sanitizeRoomName(patch.roomName)
+      : sanitizeRoomName(state.roomName);
 
   const targetPlayerCount =
     patch.targetPlayerCount !== undefined
@@ -840,6 +849,7 @@ export function changeLobbySettings(
 
   return {
     ...state,
+    roomName,
     targetPlayerCount: effectiveTarget,
     boardArmsMode,
     boardArms: effectiveArms,

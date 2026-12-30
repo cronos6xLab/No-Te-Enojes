@@ -9,6 +9,7 @@ import {
   LogOut,
   Mic,
   MicOff,
+  Pencil,
   PhoneOff,
   Pipette,
   Play,
@@ -39,6 +40,7 @@ interface RoomLobbyProps {
   localPlayerId: string | null;
   voice: VoiceStatusSnapshot;
   onUpdateSettings: (patch: {
+    roomName?: string;
     targetPlayerCount?: number;
     boardArmsMode?: 'auto' | BoardArms;
     boardFinish?: BoardFinish;
@@ -76,11 +78,26 @@ export function RoomLobby({
   const [copiedLink, setCopiedLink] = useState(false);
   const [mobileMinimized, setMobileMinimized] = useState(false);
   const [confirmKickId, setConfirmKickId] = useState<string | null>(null);
+  const [editingRoomName, setEditingRoomName] = useState(false);
+  const [roomNameInput, setRoomNameInput] = useState('');
 
   const localPlayer = gameState.players.find((p) => p.id === localPlayerId);
   const isHost = Boolean(localPlayer?.isHost);
   const humanCount = gameState.players.filter((p) => !p.isBot).length;
   const allowedArms = getAllowedBoardArms(gameState.targetPlayerCount);
+
+  const startEditingRoomName = () => {
+    setRoomNameInput(gameState.roomName ?? '');
+    setEditingRoomName(true);
+  };
+
+  const commitRoomName = () => {
+    const cleaned = roomNameInput.replace(/\s+/g, ' ').trim().slice(0, 28);
+    setEditingRoomName(false);
+    if (cleaned !== (gameState.roomName ?? '')) {
+      onUpdateSettings({ roomName: cleaned });
+    }
+  };
 
   const handleCopyCode = () => {
     navigator.clipboard?.writeText(gameState.roomCode).catch(() => {});
@@ -116,12 +133,91 @@ export function RoomLobby({
             : 'max-h-[62dvh] lg:max-h-[calc(100dvh-3rem)] overflow-hidden'
         }`}
       >
-        {/* Room Code Header */}
+        {/* Room Code & Name Header */}
         <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium text-stone-500">
-              Sala en línea · {humanCount} conectado{humanCount === 1 ? '' : 's'}
-            </p>
+            {editingRoomName && isHost ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  commitRoomName();
+                }}
+                className="flex items-center gap-1.5 mb-1.5"
+              >
+                <label htmlFor="lobby-room-name-input" className="sr-only">
+                  Nombre de la sala
+                </label>
+                <input
+                  id="lobby-room-name-input"
+                  type="text"
+                  maxLength={28}
+                  autoFocus
+                  value={roomNameInput}
+                  onChange={(e) => setRoomNameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setEditingRoomName(false);
+                    }
+                  }}
+                  placeholder="Nombre de la sala"
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-white border border-stone-400 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-stone-900"
+                />
+                <button
+                  type="submit"
+                  aria-label="Guardar nombre de la sala"
+                  className="w-8 h-8 rounded-lg bg-stone-900 text-white hover:bg-stone-800 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingRoomName(false)}
+                  aria-label="Cancelar edición de nombre"
+                  className="w-8 h-8 rounded-lg border border-stone-300 bg-white text-stone-600 hover:bg-stone-100 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            ) : (
+              <>
+                {gameState.roomName ? (
+                  <div className="flex items-center gap-1.5 min-w-0 mb-0.5">
+                    <h2
+                      data-testid="lobby-room-name"
+                      className="text-base sm:text-lg font-semibold text-stone-900 truncate leading-tight"
+                    >
+                      {gameState.roomName}
+                    </h2>
+                    {isHost && (
+                      <button
+                        type="button"
+                        onClick={startEditingRoomName}
+                        aria-label="Editar nombre de la sala"
+                        title="Cambiar nombre de la sala"
+                        className="w-6 h-6 rounded-md text-stone-400 hover:text-stone-800 hover:bg-stone-200/70 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-stone-500">
+                  <span>
+                    Sala en línea · {humanCount} conectado{humanCount === 1 ? '' : 's'}
+                  </span>
+                  {!gameState.roomName && isHost && (
+                    <button
+                      type="button"
+                      onClick={startEditingRoomName}
+                      className="text-stone-700 hover:text-stone-950 underline underline-offset-2 cursor-pointer"
+                    >
+                      Poner nombre
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
             <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <span
                 data-testid="room-code-display"

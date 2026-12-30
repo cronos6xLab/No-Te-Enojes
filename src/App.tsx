@@ -19,13 +19,15 @@ import type {
   GameState,
   MarbleColorId,
 } from './game/types';
-import { normalizeHexColor } from './game/types';
+import { normalizeHexColor, sanitizeRoomName } from './game/types';
 import { FirestoreMultiplayerClient } from './net/firestoreMultiplayer';
 import {
   loadSavedHostRooms,
+  loadSavedPlayerName,
   reconcileHydratedRooms,
   removeHostRoom,
   saveHostRooms,
+  savePlayerName,
   syncHostRoomFromState,
   type SavedHostRoom,
 } from './net/hostRooms';
@@ -63,10 +65,18 @@ export default function App() {
     initialParams.current.autostart ? 'playing' : 'title',
   );
   const [isOnline, setIsOnline] = useState(false);
-  const [playerName, setPlayerName] = useState('Jugador 1');
+  const [playerName, setPlayerName] = useState(() =>
+    loadSavedPlayerName('Jugador 1'),
+  );
+  const [roomNameDraft, setRoomNameDraft] = useState('');
   const [localPlayerId, setLocalPlayerId] = useState<string | null>(
     initialParams.current.autostart ? 'local-p1' : null,
   );
+
+  const handlePlayerNameChange = useCallback((name: string) => {
+    setPlayerName(name);
+    savePlayerName(name);
+  }, []);
 
   const [previewArms, setPreviewArms] = useState<BoardArms>(6);
   const [previewFinish, setPreviewFinish] = useState<BoardFinish>('birch');
@@ -207,6 +217,7 @@ export default function App() {
         if (msg.type === 'room:joined') {
           setConnecting(false);
           setRoomError(null);
+          setRoomNameDraft('');
           setIsOnline(true);
           setLocalPlayerId(msg.playerId);
           voiceRef.current?.setLocalPlayerId(msg.playerId);
@@ -371,11 +382,13 @@ export default function App() {
     setConnecting(true);
     try {
       const resolvedName = playerName.trim() || 'Anfitrión';
+      const resolvedRoomName = sanitizeRoomName(roomNameDraft);
       const mp = ensureNetwork();
       await mp.connect();
       mp.send({
         type: 'room:create',
         playerName: resolvedName,
+        roomName: resolvedRoomName,
         targetPlayerCount: previewArms === 3 ? 3 : 4,
         boardArmsMode: previewArms === 3 ? 3 : 'auto',
         boardFinish: previewFinish,
@@ -391,6 +404,7 @@ export default function App() {
   }, [
     ensureNetwork,
     playerName,
+    roomNameDraft,
     previewArms,
     previewFinish,
     preferredColor,
@@ -486,6 +500,7 @@ export default function App() {
 
   const handleUpdateLobbySettings = useCallback(
     (patch: {
+      roomName?: string;
       targetPlayerCount?: number;
       boardArmsMode?: 'auto' | BoardArms;
       boardFinish?: BoardFinish;
@@ -715,7 +730,9 @@ export default function App() {
       {screen === 'title' && (
         <TitleScreen
           playerName={playerName}
-          onPlayerNameChange={setPlayerName}
+          onPlayerNameChange={handlePlayerNameChange}
+          roomNameDraft={roomNameDraft}
+          onRoomNameDraftChange={setRoomNameDraft}
           initialJoinCode={initialParams.current.joinCode}
           previewArms={previewArms}
           previewFinish={previewFinish}

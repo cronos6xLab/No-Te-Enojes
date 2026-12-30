@@ -13,6 +13,8 @@ import { TitleEmblem } from './TitleEmblem';
 interface TitleScreenProps {
   playerName: string;
   onPlayerNameChange: (name: string) => void;
+  roomNameDraft: string;
+  onRoomNameDraftChange: (name: string) => void;
   initialJoinCode: string;
   previewArms: BoardArms;
   previewFinish: BoardFinish;
@@ -44,6 +46,8 @@ function formatRoomStatus(room: SavedHostRoom): string {
 export function TitleScreen({
   playerName,
   onPlayerNameChange,
+  roomNameDraft,
+  onRoomNameDraftChange,
   initialJoinCode,
   previewArms,
   previewFinish,
@@ -90,22 +94,43 @@ export function TitleScreen({
         <div className="bg-[#faf8f4]/95 backdrop-blur-xs border border-stone-900/12 rounded-2xl shadow-lg p-4 sm:p-6 lg:p-7 max-h-[68dvh] lg:max-h-[calc(100dvh-5rem)] overflow-y-auto thin-scroll">
           <TitleEmblem />
 
-          <div className="mt-4 sm:mt-5">
-            <label
-              htmlFor="player-name-input"
-              className="block text-xs font-medium text-stone-600 mb-1"
-            >
-              Tu nombre en la mesa
-            </label>
-            <input
-              id="player-name-input"
-              type="text"
-              maxLength={18}
-              value={playerName}
-              onChange={(e) => onPlayerNameChange(e.target.value)}
-              placeholder="Ej. Carlos"
-              className="w-full h-11 px-3.5 rounded-xl bg-white border border-stone-300 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-stone-900 transition-colors"
-            />
+          <div className="mt-4 sm:mt-5 space-y-2.5">
+            <div>
+              <label
+                htmlFor="player-name-input"
+                className="block text-xs font-medium text-stone-600 mb-1"
+              >
+                Tu nombre en la mesa
+              </label>
+              <input
+                id="player-name-input"
+                type="text"
+                maxLength={18}
+                value={playerName}
+                onChange={(e) => onPlayerNameChange(e.target.value)}
+                placeholder="Ej. Carlos"
+                className="w-full h-10 sm:h-11 px-3.5 rounded-xl bg-white border border-stone-300 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-stone-900 transition-colors"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="room-name-input"
+                className="block text-xs font-medium text-stone-600 mb-1"
+              >
+                Nombre de la sala{' '}
+                <span className="font-normal text-stone-400">(opcional)</span>
+              </label>
+              <input
+                id="room-name-input"
+                type="text"
+                maxLength={28}
+                value={roomNameDraft}
+                onChange={(e) => onRoomNameDraftChange(e.target.value)}
+                placeholder="Ej. Noche en familia"
+                className="w-full h-10 px-3.5 rounded-xl bg-white border border-stone-300/90 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-stone-900 transition-colors"
+              />
+            </div>
           </div>
 
           {/* Primary Actions */}
@@ -225,9 +250,20 @@ export function TitleScreen({
                       className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/85 border border-stone-200/90"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="font-mono text-sm font-semibold tracking-[0.14em] text-stone-900 tabular-nums leading-tight">
-                          {room.roomCode}
-                        </div>
+                        {room.roomName ? (
+                          <div className="flex items-baseline gap-1.5 min-w-0">
+                            <span className="text-sm font-semibold text-stone-900 truncate leading-tight">
+                              {room.roomName}
+                            </span>
+                            <span className="font-mono text-[11px] font-semibold tracking-[0.12em] text-stone-500 shrink-0 tabular-nums">
+                              {room.roomCode}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="font-mono text-sm font-semibold tracking-[0.14em] text-stone-900 tabular-nums leading-tight">
+                            {room.roomCode}
+                          </div>
+                        )}
                         <p className="text-[11px] text-stone-500 truncate mt-0.5 tabular-nums">
                           {formatRoomStatus(room)} · {room.boardArms}B ·{' '}
                           {room.humanCount}/{room.targetPlayerCount}

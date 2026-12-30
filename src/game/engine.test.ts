@@ -26,13 +26,16 @@ import {
   BOARD_FINISH_OPTIONS,
   COLOR_ORDER,
   createCustomPaletteEntry,
+  getCaptureVfxStyle,
   getPlayerColorKey,
   HOLES_PER_ARM,
   MARBLE_PALETTE,
   MARBLES_PER_PLAYER,
   normalizeHexColor,
   resolvePlayerPalette,
+  sanitizeRoomName,
 } from './types';
+import { CaptureVfxManager } from '../scene/captureVfx';
 
 test('board arm count adapts automatically to player count and supports independent override including 3B triangular board', () => {
   assert.equal(getRecommendedArms(2), 4);
@@ -474,5 +477,53 @@ test('expanded 14 marble colors, 7 board finishes, and custom hex palette contra
   assert.equal(resolvePlayerPalette(players[0]).hex, '#FF2A85');
   assert.equal(getPlayerColorKey(players[0]), 'custom:#FF2A85');
   assert.notEqual(players[1].color, 'turquoise');
+});
+
+test('roomName is sanitized and updated cleanly through createGameState and changeLobbySettings', () => {
+  assert.equal(sanitizeRoomName('  Noche   en   familia  '), 'Noche en familia');
+  assert.equal(sanitizeRoomName('A'.repeat(50)).length, 28);
+
+  let lobby = createGameState({
+    roomCode: 'NAM01',
+    roomName: '  Mesa   Familiar  ',
+    targetPlayerCount: 4,
+    status: 'lobby',
+  });
+  assert.equal(lobby.roomName, 'Mesa Familiar');
+
+  lobby = changeLobbySettings(lobby, { roomName: 'Torneo de Domingo' });
+  assert.equal(lobby.roomName, 'Torneo de Domingo');
+
+  // Changing unrelated setting preserves roomName
+  lobby = changeLobbySettings(lobby, { boardFinish: 'walnut' });
+  assert.equal(lobby.roomName, 'Torneo de Domingo');
+});
+
+test('each main marble color has a distinct capture animation style and CaptureVfxManager spawns and disposes cleanly', () => {
+  assert.equal(getCaptureVfxStyle('yellow'), 'lightning');
+  assert.equal(getCaptureVfxStyle('red'), 'flame');
+  assert.equal(getCaptureVfxStyle('blue'), 'tidal');
+  assert.equal(getCaptureVfxStyle('green'), 'vine');
+  assert.equal(getCaptureVfxStyle('purple'), 'void');
+  assert.equal(getCaptureVfxStyle('orange'), 'solar');
+  assert.equal(getCaptureVfxStyle('turquoise'), 'frost');
+  assert.equal(getCaptureVfxStyle('pink'), 'nova');
+  assert.equal(getCaptureVfxStyle('white'), 'celestial');
+  assert.equal(getCaptureVfxStyle('black'), 'eclipse');
+  // Custom hex colors get a custom-tinted lightning strike
+  assert.equal(getCaptureVfxStyle('red', '#00FFAA'), 'lightning');
+
+  // Verify CaptureVfxManager can spawn, step to completion, and clean up every color cleanly
+  const mgr = new CaptureVfxManager(false);
+  for (const color of COLOR_ORDER) {
+    mgr.spawn(1.5, 0.5, -2.0, color, null, 1.0);
+  }
+  mgr.spawn(0, 0.5, 0, 'red', '#FF00CC', 1.0);
+  assert.equal(mgr.group.children.length, COLOR_ORDER.length + 1);
+
+  assert.equal(mgr.update(0.25), true);
+  assert.equal(mgr.update(0.8), false);
+  assert.equal(mgr.group.children.length, 0);
+  mgr.dispose();
 });
 

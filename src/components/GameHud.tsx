@@ -224,6 +224,18 @@ export function GameHud({
                 <span className="hidden sm:inline shrink-0">{gameState.boardArms}B</span>
                 {isOnline && (
                   <>
+                    {gameState.roomName && (
+                      <>
+                        <span className="hidden sm:inline" aria-hidden="true">·</span>
+                        <span
+                          data-testid="hud-room-name"
+                          className="hidden sm:inline font-semibold text-stone-800 truncate max-w-[160px]"
+                          title={gameState.roomName}
+                        >
+                          {gameState.roomName}
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
                     <button
                       type="button"
@@ -557,6 +569,17 @@ export function GameHud({
         {/* Mobile Full-Width Readable Status Banner (never clipped by icons) */}
         <div className="sm:hidden pointer-events-none flex justify-center">
           <p className="bg-[#faf8f4]/92 backdrop-blur-xs border border-stone-900/10 rounded-lg px-3 py-1 text-xs font-medium text-stone-800 shadow-2xs text-center max-w-full leading-snug">
+            {isOnline && gameState.roomName && (
+              <>
+                <span
+                  data-testid="hud-room-name-mobile"
+                  className="font-semibold text-stone-950"
+                >
+                  {gameState.roomName}
+                </span>
+                <span className="text-stone-400 mx-1" aria-hidden="true">·</span>
+              </>
+            )}
             {gameState.statusMessage}
           </p>
         </div>

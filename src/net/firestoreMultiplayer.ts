@@ -41,7 +41,7 @@ import type {
   MarbleColorId,
   PlayerState,
 } from '../game/types';
-import { COLOR_ORDER, normalizeHexColor } from '../game/types';
+import { COLOR_ORDER, normalizeHexColor, sanitizeRoomName } from '../game/types';
 import type {
   ClientMessage,
   MultiplayerTransport,
@@ -91,6 +91,8 @@ function serializeBoardArmsMode(
 function docToGameState(data: DocumentData): GameState {
   return {
     roomCode: String(data.roomCode),
+    roomName:
+      typeof data.roomName === 'string' ? sanitizeRoomName(data.roomName) : '',
     status: data.status as GameState['status'],
     targetPlayerCount: Number(data.targetPlayerCount),
     boardArmsMode: parseBoardArmsMode(data.boardArmsMode),
@@ -456,6 +458,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
       );
       const state = createGameState({
         roomCode: candidateCode,
+        roomName: sanitizeRoomName(msg.roomName),
         targetPlayerCount,
         boardArmsMode,
         boardFinish,
@@ -741,6 +744,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     if (this.latestRoomMeta?.hostUid !== uid) return;
 
     const next = changeLobbySettings(current, {
+      roomName: msg.roomName,
       targetPlayerCount: msg.targetPlayerCount,
       boardArmsMode: msg.boardArmsMode,
       boardFinish: msg.boardFinish,
@@ -757,6 +761,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
       if (this.activeRoomCode !== code) return;
       try {
         await updateDoc(roomRef, {
+          roomName: next.roomName ?? '',
           targetPlayerCount: next.targetPlayerCount,
           boardArmsMode: serializeBoardArmsMode(next.boardArmsMode),
           boardArms: next.boardArms,
@@ -936,6 +941,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     );
     const fresh = createGameState({
       roomCode: current.roomCode,
+      roomName: current.roomName,
       targetPlayerCount: current.targetPlayerCount,
       boardArmsMode: current.boardArmsMode,
       boardFinish: current.boardFinish,
@@ -1009,6 +1015,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
       await this.handleCreateRoom({
         type: 'room:create',
         playerName: this.activePlayerName,
+        roomName: prev.roomName,
         targetPlayerCount: prev.targetPlayerCount,
         boardArmsMode: prev.boardArmsMode,
         boardFinish: prev.boardFinish,
@@ -1039,6 +1046,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
         );
         const fresh = createGameState({
           roomCode: current.roomCode,
+          roomName: current.roomName,
           targetPlayerCount: current.targetPlayerCount,
           boardArmsMode: current.boardArmsMode,
           boardFinish: current.boardFinish,

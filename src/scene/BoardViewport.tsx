@@ -23,6 +23,7 @@ import {
   createInitialAnimationTracker,
 } from './animationSync';
 import type { AnimationTrackerState } from './animationSync';
+import { CaptureVfxManager } from './captureVfx';
 import {
   ColoredDieRig,
   MarbleAssetFactory,
@@ -53,9 +54,11 @@ interface ActiveHopAnim {
   stepIndex: number;
   stepProgress: number;
   stepDuration: number;
+  delay: number;
   isCaptureReturn: boolean;
   isCenterShortcut: boolean;
   isMetaGoal: boolean;
+  onImpact?: () => void;
 }
 
 interface ActiveDiceAnim {
@@ -251,7 +254,9 @@ export function BoardViewport({
     tableMesh.receiveShadow = useShadows;
     scene.add(tableMesh);
 
-    // OrbitControls
+    const BOARD_CENTER = new THREE.Vector3(0, 0.45, 0);
+
+    // OrbitControls — always orbits strictly around the exact geometric center of the board!
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.07;
@@ -260,10 +265,14 @@ export function BoardViewport({
     controls.maxPolarAngle = Math.PI / 2.25;
     controls.minDistance = 8.5;
     controls.maxDistance = 80;
-    controls.target.set(0, 0.45, 0);
+    controls.target.copy(BOARD_CENTER);
 
     let cameraTargetPos = new THREE.Vector3(0, 17.5, 16.5);
-    let cameraLookTarget = new THREE.Vector3(0, 0.45, 0);
+    const cameraLookTarget = BOARD_CENTER.clone();
+    let currentViewOffsetX = 0;
+    let currentViewOffsetY = 0;
+    let targetViewOffsetX = 0;
+    let targetViewOffsetY = 0;
     let cameraTransitionActive = false;
 
     const handleControlStart = () => {
@@ -287,6 +296,9 @@ export function BoardViewport({
 
     const pathsContainer = new THREE.Group();
     scene.add(pathsContainer);
+
+    const captureVfx = new CaptureVfxManager(isSoftwareGl);
+    scene.add(captureVfx.group);
 
     const particlePool = new ParticlePool();
     scene.add(particlePool.mesh);
@@ -371,7 +383,22 @@ export function BoardViewport({
       return getDieRestPositionForArm(activePlayer?.armIndex ?? 0);
     }
 
-    function computeDesiredCamera(): { pos: THREE.Vector3; target: THREE.Vector3 } {
+    function applyCameraViewOffset(ox: number, oy: number) {
+      const w = Math.max(1, container?.clientWidth || window.innerWidth);
+      const h = Math.max(1, container?.clientHeight || window.innerHeight);
+      if (Math.abs(ox) < 0.5 && Math.abs(oy) < 0.5) {
+        camera.clearViewOffset();
+      } else {
+        camera.setViewOffset(w, h, ox, oy, w, h);
+      }
+    }
+
+    function computeDesiredCamera(): {
+      pos: THREE.Vector3;
+      target: THREE.Vector3;
+      viewOffsetX: number;
+      viewOffsetY: number;
+    } {
       const st = stateRef.current;
       const preset = presetRef.current;
       const showSide = sidePanelRef.current;
@@ -407,28 +434,29 @@ export function BoardViewport({
 
       if (showSide) {
         if (isDesktopSide) {
-          const offsetX = -3.8 * boardRatio;
+          // Shift frustum horizontally so the board frames to the right of the side panel
+          // while OrbitControls rotates 100% around the exact board center (0, 0.45, 0)
           const sideScale = boardRatio * 1.18;
           return {
             pos: new THREE.Vector3(
-              offsetX + 4.2 * sideScale,
+              4.2 * sideScale,
               18.5 * sideScale,
               16.5 * sideScale,
             ),
-            target: new THREE.Vector3(offsetX, 0.35, 0.2),
+            target: BOARD_CENTER.clone(),
+            viewOffsetX: -Math.round(Math.min(230, w * 0.145)),
+            viewOffsetY: 0,
           };
         }
 
-        // Mobile / tablet portrait bottom-sheet framing: center entire 3D board cleanly in upper visible window!
-        const mobileScale = scale * (isPortrait ? 1.06 : 1.08);
-        const shiftDownTargetZ = isPortrait ? 11.2 * boardRatio : 3.2 * boardRatio;
+        // Mobile / tablet portrait bottom-sheet framing via off-axis frustum shift:
+        // frames the board cleanly in the upper visible band while keeping rotation strictly central!
+        const mobileScale = scale * (isPortrait ? 1.13 : 1.08);
         return {
-          pos: new THREE.Vector3(
-            0,
-            21.5 * mobileScale,
-            15.6 * mobileScale + shiftDownTargetZ * 0.72,
-          ),
-          target: new THREE.Vector3(0, 0.35, shiftDownTargetZ),
+          pos: new THREE.Vector3(0, 21.8 * mobileScale, 16.2 * mobileScale),
+          target: BOARD_CENTER.clone(),
+          viewOffsetX: 0,
+          viewOffsetY: Math.round(h * (isPortrait ? 0.305 : 0.14)),
         };
       }
 
@@ -438,7 +466,9 @@ export function BoardViewport({
           : 26.5 * scale;
         return {
           pos: new THREE.Vector3(0, topDist, 0.01),
-          target: new THREE.Vector3(0, 0.4, isPortrait ? 0.95 * boardRatio : 0.55),
+          target: BOARD_CENTER.clone(),
+          viewOffsetX: 0,
+          viewOffsetY: Math.round(h * (isPortrait ? 0.04 : 0.025)),
         };
       }
 
@@ -451,28 +481,44 @@ export function BoardViewport({
         const r = 18.8 * scale;
         return {
           pos: new THREE.Vector3(Math.sin(ang) * r, 16.4 * scale, -Math.cos(ang) * r),
-          target: new THREE.Vector3(0, 0.45, 0),
+          target: BOARD_CENTER.clone(),
+          viewOffsetX: 0,
+          viewOffsetY: Math.round(h * 0.02),
         };
       }
 
-      // Classic balanced 3/4 tabletop angle with clear space between top bar and bottom dock
+      // Classic balanced 3/4 tabletop angle framed cleanly between top HUD and bottom dock
       return {
-        pos: new THREE.Vector3(0, (isPortrait ? 22.4 : 20.6) * scale, (isPortrait ? 16.6 : 18.8) * scale),
-        target: new THREE.Vector3(0, 0.4, (isPortrait ? 1.8 : 1.55) * boardRatio),
+        pos: new THREE.Vector3(
+          0,
+          (isPortrait ? 22.4 : 20.6) * scale,
+          (isPortrait ? 16.6 : 18.8) * scale,
+        ),
+        target: BOARD_CENTER.clone(),
+        viewOffsetX: 0,
+        viewOffsetY: Math.round(h * (isPortrait ? 0.042 : 0.028)),
       };
     }
 
     function applyCameraPreset(immediate = false) {
-      const { pos, target } = computeDesiredCamera();
+      const { pos, target, viewOffsetX, viewOffsetY } = computeDesiredCamera();
       cameraTargetPos.copy(pos);
       cameraLookTarget.copy(target);
+      targetViewOffsetX = viewOffsetX;
+      targetViewOffsetY = viewOffsetY;
       if (immediate || isSoftwareGl) {
         camera.position.copy(pos);
         controls.target.copy(target);
+        currentViewOffsetX = viewOffsetX;
+        currentViewOffsetY = viewOffsetY;
+        applyCameraViewOffset(currentViewOffsetX, currentViewOffsetY);
         controls.update();
         cameraTransitionActive = false;
       } else {
         cameraTransitionActive = true;
+      }
+      if (container) {
+        container.dataset.orbitTarget = `${controls.target.x.toFixed(2)},${controls.target.y.toFixed(2)},${controls.target.z.toFixed(2)}`;
       }
       requestRender();
     }
@@ -820,10 +866,12 @@ export function BoardViewport({
 
       if (animEvents.resetAnimations) {
         activeHops.clear();
+        captureVfx.clear();
         activeDiceAnim = null;
         if (container) {
           container.dataset.lastDiceSeq = '0';
           container.dataset.lastHopSeq = '0';
+          container.dataset.lastCaptureVfx = '';
         }
       }
 
@@ -845,10 +893,12 @@ export function BoardViewport({
         }
       }
 
-      // Trigger hop animation whenever a new move occurred on ANY board (4B/5B/6B/8B)
+      // Trigger hop animation whenever a new move occurred on ANY board (3B/4B/5B/6B/8B)
       if (animEvents.triggerMove) {
         const ev = animEvents.triggerMove;
         const mover = playerMap.get(ev.playerId);
+        const hopStepDuration = isSoftwareGl ? 0.13 : 0.15;
+        let moverStepCount = 1;
         if (mover) {
           const waypoints: Point2D[] = [
             getHoleWorldPosition(
@@ -862,12 +912,14 @@ export function BoardViewport({
             ),
           ];
           if (waypoints.length >= 2) {
+            moverStepCount = waypoints.length - 1;
             activeHops.set(ev.move.marbleId, {
               marbleId: ev.move.marbleId,
               waypoints,
               stepIndex: 0,
               stepProgress: 0,
-              stepDuration: isSoftwareGl ? 0.13 : 0.15,
+              stepDuration: hopStepDuration,
+              delay: 0,
               isCaptureReturn: false,
               isCenterShortcut:
                 ev.move.kind === 'enter_center' || ev.move.kind === 'exit_center',
@@ -895,25 +947,62 @@ export function BoardViewport({
               'base',
               ev.capturedMarble.toBaseIndex,
             );
+            const impactDelay = isSoftwareGl
+              ? 0
+              : Math.min(0.38, Math.max(0, (moverStepCount - 1) * hopStepDuration * 0.72));
+            const vfxScale = Math.max(0.92, layout.dims.rArmEnd / 8.0);
+            const attackerPalette = resolvePlayerPalette(
+              ev.playerColor,
+              ev.playerCustomHex,
+            );
+            const victimPalette = resolvePlayerPalette(victimOwner);
+
+            const triggerCaptureImpact = () => {
+              const style = captureVfx.spawn(
+                fromPt.x,
+                topY,
+                fromPt.z,
+                ev.playerColor,
+                ev.playerCustomHex,
+                vfxScale,
+              );
+              particlePool.burst(
+                fromPt.x,
+                topY + 0.32,
+                fromPt.z,
+                attackerPalette.hex,
+                16,
+              );
+              particlePool.burst(
+                fromPt.x,
+                topY + 0.28,
+                fromPt.z,
+                victimPalette.hex,
+                14,
+              );
+              cameraTrauma = 0.62;
+              soundEngine.playCapture(style);
+              if (container) {
+                container.dataset.lastCaptureVfx = `${style}:${ev.seq}`;
+              }
+            };
+
+            if (impactDelay <= 0) {
+              triggerCaptureImpact();
+            }
+
             activeHops.set(ev.capturedMarble.marbleId, {
               marbleId: ev.capturedMarble.marbleId,
               waypoints: [fromPt, toPt],
               stepIndex: 0,
               stepProgress: 0,
-              stepDuration: isSoftwareGl ? 0.22 : 0.46,
+              stepDuration: isSoftwareGl ? 0.24 : 0.5,
+              delay: impactDelay,
               isCaptureReturn: true,
               isCenterShortcut: false,
               isMetaGoal: false,
+              onImpact: impactDelay > 0 ? triggerCaptureImpact : undefined,
             });
-            particlePool.burst(
-              fromPt.x,
-              topY + 0.3,
-              fromPt.z,
-              resolvePlayerPalette(victimOwner).hex,
-              22,
-            );
-            cameraTrauma = 0.55;
-            soundEngine.playCapture();
           }
         } else if (ev.move.kind === 'enter_center' || ev.move.kind === 'exit_center') {
           const dest = getHoleWorldPosition(
@@ -1236,6 +1325,7 @@ export function BoardViewport({
         marblesContainer.rotation.y = boardContainer.rotation.y;
         targetsContainer.rotation.y = boardContainer.rotation.y;
         pathsContainer.rotation.y = boardContainer.rotation.y;
+        captureVfx.group.rotation.y = boardContainer.rotation.y;
         dieRig.root.rotation.y = boardContainer.rotation.y;
         needsAnotherFrame = true;
       } else if (boardContainer.rotation.y !== 0) {
@@ -1253,18 +1343,41 @@ export function BoardViewport({
         marblesContainer.rotation.y = boardContainer.rotation.y;
         targetsContainer.rotation.y = boardContainer.rotation.y;
         pathsContainer.rotation.y = boardContainer.rotation.y;
+        captureVfx.group.rotation.y = boardContainer.rotation.y;
         dieRig.root.rotation.y = boardContainer.rotation.y;
       }
 
-      // 2. Smooth camera preset transition
+      // 2. Smooth camera preset transition + centered off-axis viewOffset framing
+      const offsetDelta =
+        Math.abs(currentViewOffsetX - targetViewOffsetX) +
+        Math.abs(currentViewOffsetY - targetViewOffsetY);
+      if (offsetDelta > 0.35) {
+        currentViewOffsetX = THREE.MathUtils.damp(
+          currentViewOffsetX,
+          targetViewOffsetX,
+          8,
+          dt,
+        );
+        currentViewOffsetY = THREE.MathUtils.damp(
+          currentViewOffsetY,
+          targetViewOffsetY,
+          8,
+          dt,
+        );
+        applyCameraViewOffset(currentViewOffsetX, currentViewOffsetY);
+        needsAnotherFrame = true;
+      } else if (offsetDelta > 0) {
+        currentViewOffsetX = targetViewOffsetX;
+        currentViewOffsetY = targetViewOffsetY;
+        applyCameraViewOffset(currentViewOffsetX, currentViewOffsetY);
+      }
+
       if (cameraTransitionActive) {
         const lambda = 7.5;
         camera.position.x = THREE.MathUtils.damp(camera.position.x, cameraTargetPos.x, lambda, dt);
         camera.position.y = THREE.MathUtils.damp(camera.position.y, cameraTargetPos.y, lambda, dt);
         camera.position.z = THREE.MathUtils.damp(camera.position.z, cameraTargetPos.z, lambda, dt);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, cameraLookTarget.x, lambda, dt);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, cameraLookTarget.y, lambda, dt);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, cameraLookTarget.z, lambda, dt);
+        controls.target.copy(cameraLookTarget);
 
         if (camera.position.distanceTo(cameraTargetPos) < 0.04) {
           camera.position.copy(cameraTargetPos);
@@ -1345,6 +1458,22 @@ export function BoardViewport({
           activeHops.delete(marbleId);
           continue;
         }
+        if (hop.delay > 0) {
+          hop.delay -= dt;
+          const holdPt = hop.waypoints[0];
+          vis.root.position.set(holdPt.x, topY, holdPt.z);
+          vis.body.position.set(0, marbleRadius * 0.92, 0);
+          if (hop.delay <= 0) {
+            hop.delay = 0;
+            if (hop.onImpact) {
+              const fn = hop.onImpact;
+              hop.onImpact = undefined;
+              fn();
+            }
+          }
+          needsAnotherFrame = true;
+          continue;
+        }
         hop.stepProgress += dt / hop.stepDuration;
         if (hop.stepProgress >= 1) {
           hop.stepIndex += 1;
@@ -1417,7 +1546,10 @@ export function BoardViewport({
         needsAnotherFrame = true;
       }
 
-      // 7. Pooled particles
+      // 7. Per-color 3D capture VFX & pooled particles
+      if (captureVfx.update(dt)) {
+        needsAnotherFrame = true;
+      }
       if (particlePool.update(dt)) {
         needsAnotherFrame = true;
       }
@@ -1497,6 +1629,7 @@ export function BoardViewport({
       if (currentBoardRig) currentBoardRig.dispose();
       marbleFactory.dispose();
       dieRig.dispose();
+      captureVfx.dispose();
       particlePool.dispose();
       tableGeo.dispose();
       tableMat.dispose();
