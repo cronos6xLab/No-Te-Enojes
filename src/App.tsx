@@ -94,6 +94,7 @@ export default function App() {
     loadSavedHostRooms(),
   );
   const [deletingRoomCode, setDeletingRoomCode] = useState<string | null>(null);
+  const [resyncing, setResyncing] = useState(false);
 
   const mpRef = useRef<FirestoreMultiplayerClient | null>(null);
   const voiceRef = useRef<VoiceChatManager | null>(null);
@@ -494,6 +495,26 @@ export default function App() {
     setSoundMuted(nextMuted);
   }, []);
 
+  const handleResyncRoom = useCallback(async () => {
+    if (resyncing) return;
+    setResyncing(true);
+    setHoveredMoveId(null);
+    setSelectedMarbleId(null);
+    setRoomError(null);
+    try {
+      if (isOnline && mpRef.current) {
+        await mpRef.current.resyncActiveRoom();
+      } else {
+        // Local recovery: trigger fresh state ref so local bot timer and 3D scene settle cleanly
+        setGameState((prev) => ({ ...prev }));
+      }
+    } catch {
+      setRoomError('No se pudo recargar la sala. Inténtalo de nuevo.');
+    } finally {
+      window.setTimeout(() => setResyncing(false), 320);
+    }
+  }, [isOnline, resyncing]);
+
   // Unified Keyboard Controls (Enter/Space on Title starts; Space rolls; 1-6 picks moves; Esc/P pauses; C camera; M mute; H dock)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -617,6 +638,8 @@ export default function App() {
           onLeaveVoice={() => voiceRef.current?.leaveVoice()}
           onToggleMute={() => voiceRef.current?.toggleMute()}
           onToggleDeafen={() => voiceRef.current?.toggleDeafen()}
+          resyncing={resyncing}
+          onResyncRoom={handleResyncRoom}
         />
       )}
 
@@ -645,6 +668,8 @@ export default function App() {
           onToggleVoiceMute={() => voiceRef.current?.toggleMute()}
           onToggleVoiceDeafen={() => voiceRef.current?.toggleDeafen()}
           onKickPlayer={handleKickPlayer}
+          resyncing={resyncing}
+          onResyncRoom={handleResyncRoom}
         />
       )}
 

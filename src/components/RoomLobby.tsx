@@ -11,6 +11,7 @@ import {
   MicOff,
   PhoneOff,
   Play,
+  RefreshCw,
   UserX,
   VolumeX,
   X,
@@ -44,6 +45,8 @@ interface RoomLobbyProps {
   onLeaveVoice: () => void;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
+  resyncing?: boolean;
+  onResyncRoom: () => void;
 }
 
 export function RoomLobby({
@@ -59,6 +62,8 @@ export function RoomLobby({
   onLeaveVoice,
   onToggleMute,
   onToggleDeafen,
+  resyncing = false,
+  onResyncRoom,
 }: RoomLobbyProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -171,6 +176,16 @@ export function RoomLobby({
                   Tablero
                 </>
               )}
+            </button>
+            <button
+              type="button"
+              disabled={resyncing}
+              onClick={onResyncRoom}
+              aria-label="Recargar sala"
+              title="Recargar sala si se traba"
+              className="w-9 h-9 rounded-lg border border-stone-300/80 bg-white text-stone-600 hover:text-stone-900 hover:bg-stone-100 flex items-center justify-center cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-4 h-4 ${resyncing ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"

@@ -11,6 +11,7 @@ import {
   MicOff,
   Pause,
   PhoneOff,
+  RefreshCw,
   Users,
   UserX,
   Volume2,
@@ -51,6 +52,8 @@ interface GameHudProps {
   onToggleVoiceMute: () => void;
   onToggleVoiceDeafen: () => void;
   onKickPlayer: (playerId: string) => void;
+  resyncing?: boolean;
+  onResyncRoom: () => void;
 }
 
 function describeMove(move: MoveOption, gameState: GameState): string {
@@ -148,6 +151,8 @@ export function GameHud({
   onToggleVoiceMute,
   onToggleVoiceDeafen,
   onKickPlayer,
+  resyncing = false,
+  onResyncRoom,
 }: GameHudProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [showVoicePopover, setShowVoicePopover] = useState(false);
@@ -262,7 +267,7 @@ export function GameHud({
             }}
             aria-label={`Cambiar cámara (actual: ${CAMERA_LABEL[cameraPreset]})`}
             title={`Cámara: ${CAMERA_LABEL[cameraPreset]} [C]`}
-            className="w-9 h-9 sm:w-auto sm:h-10 sm:px-3 rounded-xl bg-[#faf8f4]/95 border border-stone-900/12 shadow-sm text-stone-700 hover:text-stone-950 hover:bg-white transition-colors flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
+            className="w-8 h-8 sm:w-auto sm:h-10 sm:px-3 rounded-xl bg-[#faf8f4]/95 border border-stone-900/12 shadow-sm text-stone-700 hover:text-stone-950 hover:bg-white transition-colors flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
           >
             <Camera className="w-4 h-4" />
             <span className="hidden sm:inline">{CAMERA_LABEL[cameraPreset]}</span>
@@ -280,7 +285,7 @@ export function GameHud({
               aria-label="Controles de chat de voz"
               aria-expanded={showVoicePopover}
               title="Chat de voz [V]"
-              className={`w-9 h-9 sm:w-auto sm:h-10 sm:px-3 rounded-xl border shadow-sm transition-colors flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
+              className={`w-8 h-8 sm:w-auto sm:h-10 sm:px-3 rounded-xl border shadow-sm transition-colors flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
                 voice.joined
                   ? voice.muted
                     ? 'bg-red-50 border-red-200 text-red-700'
@@ -312,7 +317,7 @@ export function GameHud({
               aria-label="Gestionar jugadores de la sala"
               aria-expanded={showPlayersPopover}
               title="Jugadores"
-              className={`w-9 h-9 sm:w-auto sm:h-10 sm:px-3 rounded-xl border shadow-sm transition-colors flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
+              className={`w-8 h-8 sm:w-auto sm:h-10 sm:px-3 rounded-xl border shadow-sm transition-colors flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
                 showPlayersPopover
                   ? 'bg-stone-900 border-stone-900 text-white'
                   : 'bg-[#faf8f4]/95 border-stone-900/12 text-stone-700 hover:bg-white'
@@ -326,13 +331,28 @@ export function GameHud({
           <button
             type="button"
             tabIndex={-1}
+            disabled={resyncing}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onResyncRoom();
+            }}
+            aria-label="Recargar conexión y sincronizar tablero"
+            title="Recargar si se traba"
+            className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-[#faf8f4]/95 border border-stone-900/12 shadow-sm text-stone-700 hover:text-stone-950 hover:bg-white transition-colors flex items-center justify-center cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 ${resyncing ? 'animate-spin' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
             onClick={(e) => {
               e.currentTarget.blur();
               onToggleSound();
             }}
             aria-label={soundMuted ? 'Activar efectos de sonido' : 'Silenciar efectos de sonido'}
             title="Sonido [M]"
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#faf8f4]/95 border border-stone-900/12 shadow-sm text-stone-700 hover:text-stone-950 hover:bg-white transition-colors flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-[#faf8f4]/95 border border-stone-900/12 shadow-sm text-stone-700 hover:text-stone-950 hover:bg-white transition-colors flex items-center justify-center cursor-pointer"
           >
             {soundMuted ? (
               <VolumeX className="w-4 h-4 text-stone-400" />
@@ -350,7 +370,7 @@ export function GameHud({
             }}
             aria-label="Ver reglas del juego"
             title="Reglas"
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#faf8f4]/95 border border-stone-900/12 shadow-sm text-stone-700 hover:text-stone-950 hover:bg-white transition-colors flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-[#faf8f4]/95 border border-stone-900/12 shadow-sm text-stone-700 hover:text-stone-950 hover:bg-white transition-colors flex items-center justify-center cursor-pointer"
           >
             <BookOpen className="w-4 h-4" />
           </button>
@@ -364,7 +384,7 @@ export function GameHud({
             }}
             aria-label="Pausar partida"
             title="Pausa [Esc]"
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#faf8f4]/95 border border-stone-900/12 shadow-sm text-stone-700 hover:text-stone-950 hover:bg-white transition-colors flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-[#faf8f4]/95 border border-stone-900/12 shadow-sm text-stone-700 hover:text-stone-950 hover:bg-white transition-colors flex items-center justify-center cursor-pointer"
           >
             <Pause className="w-4 h-4" />
           </button>

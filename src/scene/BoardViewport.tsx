@@ -20,6 +20,11 @@ import { MARBLE_PALETTE } from '../game/types';
 import { buildBoardRig } from './boardMesh';
 import type { BuiltBoardRig } from './boardMesh';
 import {
+  computeAnimationEvents,
+  createInitialAnimationTracker,
+} from './animationSync';
+import type { AnimationTrackerState } from './animationSync';
+import {
   ColoredDieRig,
   MarbleAssetFactory,
   ParticlePool,
@@ -62,7 +67,9 @@ interface ActiveDiceAnim {
   targetQuat: THREE.Quaternion;
   spinAxis: THREE.Vector3;
   totalSpin: number;
+  bounceScale: number;
   value: number;
+  rollerColor: MarbleColorId;
 }
 
 interface TargetMarkerEntry {
@@ -313,8 +320,7 @@ export function BoardViewport({
 
     const activeHops = new Map<string, ActiveHopAnim>();
     let activeDiceAnim: ActiveDiceAnim | null = null;
-    let lastDiceSeq = stateRef.current.diceRollSeq;
-    let lastMoveSeq = stateRef.current.lastMove?.seq ?? 0;
+    let animTracker: AnimationTrackerState = createInitialAnimationTracker();
     let cameraTrauma = 0;
     let canvasHoverActive = false;
 
@@ -347,14 +353,10 @@ export function BoardViewport({
       return layout.dims.boardHeight + 0.05;
     }
 
-    function getDieRestPosition(): THREE.Vector3 {
+    function getDieRestPositionForArm(armIndex: number): THREE.Vector3 {
       // Rest the colored die cleanly inside the hub wedge between the player's arm and corner
       // so it NEVER covers the Centro hole, any Meta lane hole, or any Inner Corner hole!
-      const st = stateRef.current;
-      const activePlayer = st.players[st.currentPlayerIndex];
-      const baseAngle = activePlayer
-        ? layout.armAngles[activePlayer.armIndex] ?? 0
-        : 0;
+      const baseAngle = layout.armAngles[armIndex] ?? layout.armAngles[0] ?? 0;
       const wedgeAngle = baseAngle + Math.PI / layout.dims.arms;
       const dist = layout.dims.rCorner * 0.52;
       return new THREE.Vector3(
@@ -362,6 +364,12 @@ export function BoardViewport({
         getTopY(),
         -Math.cos(wedgeAngle) * dist,
       );
+    }
+
+    function getDieRestPosition(): THREE.Vector3 {
+      const st = stateRef.current;
+      const activePlayer = st.players[st.currentPlayerIndex];
+      return getDieRestPositionForArm(activePlayer?.armIndex ?? 0);
     }
 
     function computeDesiredCamera(): { pos: THREE.Vector3; target: THREE.Vector3 } {
@@ -808,6 +816,18 @@ export function BoardViewport({
       const st = stateRef.current;
       rebuildBoardIfNeeded(st);
 
+      const animEvents = computeAnimationEvents(animTracker, st);
+      animTracker = animEvents.nextTracker;
+
+      if (animEvents.resetAnimations) {
+        activeHops.clear();
+        activeDiceAnim = null;
+        if (container) {
+          container.dataset.lastDiceSeq = '0';
+          container.dataset.lastHopSeq = '0';
+        }
+      }
+
       const topY = getTopY();
       const marbleRadius = layout.dims.marbleRadius;
 
@@ -826,10 +846,9 @@ export function BoardViewport({
         }
       }
 
-      // Trigger hop animation if lastMove advanced
-      if (st.lastMove && st.lastMove.seq > lastMoveSeq) {
-        lastMoveSeq = st.lastMove.seq;
-        const ev = st.lastMove;
+      // Trigger hop animation whenever a new move occurred on ANY board (4B/5B/6B/8B)
+      if (animEvents.triggerMove) {
+        const ev = animEvents.triggerMove;
         const mover = playerMap.get(ev.playerId);
         if (mover) {
           const waypoints: Point2D[] = [
@@ -843,18 +862,23 @@ export function BoardViewport({
               getHoleWorldPosition(layout, mover.armIndex, wp.zone, wp.index),
             ),
           ];
-          activeHops.set(ev.move.marbleId, {
-            marbleId: ev.move.marbleId,
-            waypoints,
-            stepIndex: 0,
-            stepProgress: 0,
-            stepDuration: isSoftwareGl ? 0.1 : 0.145,
-            isCaptureReturn: false,
-            isCenterShortcut:
-              ev.move.kind === 'enter_center' || ev.move.kind === 'exit_center',
-            isMetaGoal: ev.move.kind === 'enter_meta',
-          });
-          soundEngine.playMarbleHop(0);
+          if (waypoints.length >= 2) {
+            activeHops.set(ev.move.marbleId, {
+              marbleId: ev.move.marbleId,
+              waypoints,
+              stepIndex: 0,
+              stepProgress: 0,
+              stepDuration: isSoftwareGl ? 0.13 : 0.15,
+              isCaptureReturn: false,
+              isCenterShortcut:
+                ev.move.kind === 'enter_center' || ev.move.kind === 'exit_center',
+              isMetaGoal: ev.move.kind === 'enter_meta',
+            });
+            if (container) {
+              container.dataset.lastHopSeq = String(ev.seq);
+            }
+            soundEngine.playMarbleHop(0);
+          }
         }
 
         if (ev.capturedMarble) {
@@ -877,7 +901,7 @@ export function BoardViewport({
               waypoints: [fromPt, toPt],
               stepIndex: 0,
               stepProgress: 0,
-              stepDuration: isSoftwareGl ? 0.18 : 0.46,
+              stepDuration: isSoftwareGl ? 0.22 : 0.46,
               isCaptureReturn: true,
               isCenterShortcut: false,
               isMetaGoal: false,
@@ -951,8 +975,15 @@ export function BoardViewport({
           marbleVisuals.set(m.id, vis);
         }
 
-        // Only snap static position if not currently hopping
-        if (!activeHops.has(m.id)) {
+        // If hopping just started on this marble, anchor at waypoint[0] to prevent any 1-frame snap
+        const activeHop = activeHops.get(m.id);
+        if (activeHop) {
+          if (activeHop.stepIndex === 0 && activeHop.stepProgress === 0) {
+            const startPt = activeHop.waypoints[0];
+            vis.root.position.set(startPt.x, topY, startPt.z);
+            vis.body.position.set(0, marbleRadius * 0.92, 0);
+          }
+        } else {
           const pt = getHoleWorldPosition(layout, owner.armIndex, m.zone, m.index);
           vis.root.position.set(pt.x, topY, pt.z);
           vis.body.position.set(0, marbleRadius * 0.92, 0);
@@ -961,35 +992,48 @@ export function BoardViewport({
         }
       }
 
-      // Sync colored 3D die to active player's marble color
-      const dieColor: MarbleColorId = activePlayer?.color ?? 'red';
-      dieRig.setColor(dieColor);
-
-      // Trigger 3D die toss animation on diceRollSeq increment
-      const restPos = getDieRestPosition();
-      if (st.diceRollSeq > lastDiceSeq) {
-        lastDiceSeq = st.diceRollSeq;
-        const startPos = restPos.clone().add(new THREE.Vector3(0.4, 2.8, 0.4));
+      // Trigger 3D die toss animation in the roller's exact color & arm wedge on EVERY board
+      if (animEvents.triggerDiceRoll) {
+        const rollEv = animEvents.triggerDiceRoll;
+        const restPos = getDieRestPositionForArm(rollEv.rollerArmIndex);
+        const armAngle = layout.armAngles[rollEv.rollerArmIndex] ?? 0;
+        const boardScale = Math.max(1, layout.dims.rArmEnd / 7.2);
+        const tossOffset = 1.15 * boardScale;
+        const startPos = new THREE.Vector3(
+          restPos.x + Math.sin(armAngle) * tossOffset,
+          topY,
+          restPos.z - Math.cos(armAngle) * tossOffset,
+        );
         const spinY = Math.random() * Math.PI * 2;
-        const qUp = getDiceUpQuaternion(st.diceValue);
+        const qUp = getDiceUpQuaternion(rollEv.value);
         const qSpinY = new THREE.Quaternion().setFromAxisAngle(_upAxis, spinY);
         const finalQuat = qSpinY.multiply(qUp);
 
+        dieRig.setColor(rollEv.rollerColor);
         activeDiceAnim = {
           elapsed: 0,
-          duration: isSoftwareGl ? 0.24 : 0.68,
+          duration: isSoftwareGl ? 0.36 : 0.64,
           startPos,
           endPos: restPos.clone(),
           targetQuat: finalQuat,
           spinAxis: new THREE.Vector3(1.1, 0.7, 0.9).normalize(),
           totalSpin: Math.PI * 4.5,
-          value: st.diceValue,
+          bounceScale: boardScale,
+          value: rollEv.value,
+          rollerColor: rollEv.rollerColor,
         };
+        if (container) {
+          container.dataset.lastDiceSeq = String(rollEv.seq);
+        }
         soundEngine.playDiceRoll();
       } else if (!activeDiceAnim) {
+        const dieColor: MarbleColorId = activePlayer?.color ?? 'red';
+        dieRig.setColor(dieColor);
+        const restPos = getDieRestPosition();
         dieRig.root.position.copy(restPos);
         dieRig.cubeGroup.position.set(0, 0.38, 0);
         dieRig.cubeGroup.quaternion.copy(getDiceUpQuaternion(st.diceValue));
+        dieRig.shadowMesh.scale.set(1, 1, 1);
       }
 
       rebuildMovePreviews(st);
@@ -1227,7 +1271,7 @@ export function BoardViewport({
         needsAnotherFrame = true;
       }
 
-      // 4. 3D Colored Die bounce & settle
+      // 4. 3D Colored Die bounce & settle (scaled cleanly for 4B, 5B, 6B, and 8B boards)
       if (activeDiceAnim) {
         const anim = activeDiceAnim;
         anim.elapsed += dt;
@@ -1236,9 +1280,11 @@ export function BoardViewport({
 
         _vec3A.lerpVectors(anim.startPos, anim.endPos, easeOut);
         const bounce =
-          rawT < 0.6
-            ? Math.abs(Math.sin((rawT / 0.6) * Math.PI)) * 1.45
-            : Math.abs(Math.sin(((rawT - 0.6) / 0.4) * Math.PI)) * 0.38;
+          rawT < 0.62
+            ? Math.abs(Math.sin((rawT / 0.62) * Math.PI)) * 1.65 * anim.bounceScale
+            : Math.abs(Math.sin(((rawT - 0.62) / 0.38) * Math.PI)) *
+              0.42 *
+              anim.bounceScale;
 
         dieRig.root.position.set(_vec3A.x, topY, _vec3A.z);
         dieRig.cubeGroup.position.set(0, 0.38 + bounce, 0);
@@ -1248,7 +1294,7 @@ export function BoardViewport({
         _quatB.copy(anim.targetQuat).premultiply(_quatA);
         dieRig.cubeGroup.quaternion.copy(_quatB);
 
-        const shadowScale = Math.max(0.48, 1 - bounce * 0.25);
+        const shadowScale = Math.max(0.45, 1 - bounce * 0.22);
         dieRig.shadowMesh.scale.set(shadowScale, shadowScale, shadowScale);
 
         if (rawT >= 1) {
@@ -1257,12 +1303,26 @@ export function BoardViewport({
           dieRig.cubeGroup.quaternion.copy(anim.targetQuat);
           dieRig.shadowMesh.scale.set(1, 1, 1);
           activeDiceAnim = null;
+          // If turn already passed to the next player, hand the die cleanly to them after landing
+          const cur = stateRef.current;
+          const nextActive = cur.players[cur.currentPlayerIndex];
+          if (
+            cur.status === 'playing' &&
+            cur.turnPhase === 'waiting_roll' &&
+            nextActive &&
+            nextActive.color !== anim.rollerColor
+          ) {
+            dieRig.setColor(nextActive.color);
+            dieRig.root.position.copy(getDieRestPositionForArm(nextActive.armIndex));
+            needsAnotherFrame = true;
+          }
         } else {
           needsAnotherFrame = true;
         }
       }
 
       // 5. Fluid Step-by-Step Marble Hops with squash-and-stretch
+      const hopBoardScale = Math.max(1, layout.dims.rArmEnd / 7.2);
       for (const [marbleId, hop] of activeHops.entries()) {
         const vis = marbleVisuals.get(marbleId);
         if (!vis) {
@@ -1289,7 +1349,9 @@ export function BoardViewport({
         const from = hop.waypoints[hop.stepIndex];
         const to = hop.waypoints[hop.stepIndex + 1];
         const t = hop.stepProgress;
-        const arcPeak = hop.isCaptureReturn ? 2.6 : hop.isCenterShortcut ? 1.55 : 0.72;
+        const arcPeak =
+          (hop.isCaptureReturn ? 2.6 : hop.isCenterShortcut ? 1.65 : 0.78) *
+          hopBoardScale;
         const arcY = Math.sin(t * Math.PI) * arcPeak;
 
         vis.root.position.set(
@@ -1303,7 +1365,7 @@ export function BoardViewport({
         const squash = 1 / Math.sqrt(stretch);
         vis.body.scale.set(squash, stretch, squash);
 
-        const sScale = Math.max(0.45, 1 - arcY * 0.22);
+        const sScale = Math.max(0.45, 1 - arcY * 0.2);
         vis.shadow.scale.set(sScale, sScale, sScale);
         needsAnotherFrame = true;
       }
@@ -1363,6 +1425,9 @@ export function BoardViewport({
 
       const keepGoing = stepAnimations(dt, now * 0.001);
       renderer.render(scene, camera);
+      if (container && currentArms !== null) {
+        container.dataset.renderedBoardArms = String(currentArms);
+      }
 
       const finish = () => {
         if (disposed) return;
@@ -1386,6 +1451,10 @@ export function BoardViewport({
         return;
       }
       if (renderScheduled) return;
+      const now = performance.now();
+      if (now - lastFrameTime > 120) {
+        lastFrameTime = now;
+      }
       renderScheduled = true;
       frameId = requestAnimationFrame(performFrame);
     }

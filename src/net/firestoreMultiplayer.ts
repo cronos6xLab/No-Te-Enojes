@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   onSnapshot,
   query,
   runTransaction,
@@ -140,6 +141,71 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
 
   public getSeatId(): string {
     return this.seatId;
+  }
+
+  /**
+   * Hard-resyncs the active room when a player notices lag or a stalled turn:
+   * resets local optimistic/queue state, fetches the authoritative document
+   * directly from Firestore server, re-attaches live listeners, and restarts
+   * host bot scheduling if needed.
+   */
+  public async resyncActiveRoom(): Promise<boolean> {
+    const code = this.activeRoomCode;
+    const uid = this.requireUid();
+    if (!code) return false;
+
+    this.clearBotTimer();
+    this.inFlightOptimisticState = null;
+    this.turnWriteQueue = Promise.resolve();
+
+    const roomRef = doc(db, 'rooms', code);
+    const roomPath = `rooms/${code}`;
+    try {
+      let snap;
+      try {
+        snap = await getDocFromServer(roomRef);
+      } catch {
+        snap = await getDoc(roomRef);
+      }
+
+      if (this.activeRoomCode !== code) return false;
+
+      if (!snap.exists()) {
+        this.disconnect();
+        this.emit({
+          type: 'room:kicked',
+          message: 'La sala ya no existe o fue eliminada por el anfitrión.',
+        });
+        return false;
+      }
+
+      const raw = snap.data();
+      const memberUids = Array.isArray(raw.memberUids)
+        ? (raw.memberUids as string[])
+        : [];
+      if (!memberUids.includes(uid)) {
+        this.disconnect();
+        this.emit({
+          type: 'room:kicked',
+          message: 'Fuiste expulsado de la sala por el anfitrión.',
+        });
+        return false;
+      }
+
+      const state = docToGameState(raw);
+      const hostUid = String(raw.hostUid ?? '');
+      this.lastConfirmedServerState = state;
+      this.latestState = state;
+      this.latestRoomMeta = { hostUid, status: state.status };
+
+      // Re-attach clean realtime subscriptions and kick any stalled host bot turn
+      this.subscribeToRoom(code, uid);
+      this.emit({ type: 'room:state', state });
+      this.maybeScheduleHostBot(state, hostUid, uid);
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, roomPath);
+    }
   }
 
   public async fetchHostRoomsStatus(
@@ -1316,7 +1382,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
         void this.handleRollDice(true).catch(() => {
           this.lastScheduledBotKey = null;
         });
-      }, 480);
+      }, 620);
     } else if (state.turnPhase === 'choosing_move') {
       this.botTimer = window.setTimeout(() => {
         const pick = chooseBotMove(this.latestState ?? state);
@@ -1326,7 +1392,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
             this.lastScheduledBotKey = null;
           });
         }
-      }, 540);
+      }, 680);
     }
   }
 }
