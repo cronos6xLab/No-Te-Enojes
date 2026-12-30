@@ -1,6 +1,6 @@
 import { RotateCcw, Trophy, X } from 'lucide-react';
 import type { GameState } from '../game/types';
-import { MARBLE_PALETTE } from '../game/types';
+import { MARBLE_PALETTE, resolvePlayerPalette } from '../game/types';
 
 export function PauseModal({
   onResume,
@@ -171,7 +171,7 @@ export function VictoryModal({
 }) {
   const winner = gameState.players.find((p) => p.id === gameState.winnerId);
   const winnerPalette = winner
-    ? MARBLE_PALETTE[winner.color]
+    ? resolvePlayerPalette(winner)
     : MARBLE_PALETTE.yellow;
 
   const sorted = [...gameState.players].sort((a, b) => {
@@ -226,7 +226,7 @@ export function VictoryModal({
             </thead>
             <tbody className="divide-y divide-stone-200/70">
               {sorted.map((p) => {
-                const pal = MARBLE_PALETTE[p.color];
+                const pal = resolvePlayerPalette(p);
                 return (
                   <tr key={p.id}>
                     <td className="py-2 flex items-center gap-2 font-medium text-stone-900">

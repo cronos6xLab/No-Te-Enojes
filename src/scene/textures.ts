@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getHexLuminance } from '../game/types';
 import type { BoardFinish, ColorPaletteEntry } from '../game/types';
 
 export interface FinishTextureSet {
@@ -89,6 +90,106 @@ export function createBoardFinishTextures(
       bctx.lineTo(size, y);
       bctx.stroke();
     }
+  } else if (finish === 'terracotta') {
+    // Warm artisanal mahogany / terracotta stained wood grain
+    cctx.fillStyle = '#863B2C';
+    cctx.fillRect(0, 0, size, size);
+
+    bctx.fillStyle = '#808080';
+    bctx.fillRect(0, 0, size, size);
+
+    for (let y = 0; y < size; y += 2) {
+      const alpha = 0.065 + (Math.sin((y / size) * Math.PI * 15) * 0.5 + 0.5) * 0.06;
+      cctx.strokeStyle =
+        y % 5 === 0
+          ? `rgba(54, 18, 12, ${alpha.toFixed(3)})`
+          : `rgba(176, 94, 72, ${(alpha * 0.65).toFixed(3)})`;
+      cctx.lineWidth = 1.4;
+      cctx.beginPath();
+      for (let x = 0; x <= size; x += 32) {
+        const t = (x / size) * Math.PI * 2;
+        const dy = Math.sin(t + y * 0.013) * 3.8 + Math.cos(t * 2 + y * 0.011) * 1.5;
+        if (x === 0) cctx.moveTo(x, y + dy);
+        else cctx.lineTo(x, y + dy);
+      }
+      cctx.stroke();
+
+      bctx.strokeStyle =
+        y % 4 === 0 ? 'rgba(156,156,156,0.22)' : 'rgba(98,98,98,0.18)';
+      bctx.beginPath();
+      bctx.moveTo(0, y);
+      bctx.lineTo(size, y);
+      bctx.stroke();
+    }
+  } else if (finish === 'slate') {
+    // Matte architectural charcoal slate stone with subtle mineral grain
+    cctx.fillStyle = '#2B323C';
+    cctx.fillRect(0, 0, size, size);
+
+    bctx.fillStyle = '#808080';
+    bctx.fillRect(0, 0, size, size);
+
+    for (let i = 0; i < 3200; i++) {
+      const x = (i * 113) % size;
+      const y = (i * 67 + Math.floor(i / 5)) % size;
+      cctx.fillStyle =
+        i % 3 === 0 ? 'rgba(255,255,255,0.032)' : 'rgba(8,12,18,0.055)';
+      cctx.fillRect(x, y, 3, 2);
+      bctx.fillStyle = i % 2 === 0 ? 'rgba(146,146,146,0.18)' : 'rgba(110,110,110,0.18)';
+      bctx.fillRect(x, y, 2, 2);
+    }
+  } else if (finish === 'emerald') {
+    // Classic game-table deep emerald satin wood / lacquer
+    cctx.fillStyle = '#18543F';
+    cctx.fillRect(0, 0, size, size);
+
+    bctx.fillStyle = '#808080';
+    bctx.fillRect(0, 0, size, size);
+
+    for (let y = 0; y < size; y += 3) {
+      const alpha = 0.045 + (Math.sin((y / size) * Math.PI * 18) * 0.5 + 0.5) * 0.04;
+      cctx.strokeStyle =
+        y % 6 === 0
+          ? `rgba(8, 36, 26, ${alpha.toFixed(3)})`
+          : `rgba(54, 136, 104, ${(alpha * 0.65).toFixed(3)})`;
+      cctx.lineWidth = 1.2;
+      cctx.beginPath();
+      cctx.moveTo(0, y);
+      cctx.lineTo(size, y);
+      cctx.stroke();
+    }
+    for (let i = 0; i < 2000; i++) {
+      const x = (i * 89) % size;
+      const y = (i * 59 + Math.floor(i / 7)) % size;
+      bctx.fillStyle = i % 2 === 0 ? 'rgba(140,140,140,0.14)' : 'rgba(116,116,116,0.14)';
+      bctx.fillRect(x, y, 2, 2);
+    }
+  } else if (finish === 'cobalt') {
+    // Deep royal marine blue satin lacquer
+    cctx.fillStyle = '#1B3662';
+    cctx.fillRect(0, 0, size, size);
+
+    bctx.fillStyle = '#808080';
+    bctx.fillRect(0, 0, size, size);
+
+    for (let y = 0; y < size; y += 3) {
+      const alpha = 0.045 + (Math.sin((y / size) * Math.PI * 16) * 0.5 + 0.5) * 0.04;
+      cctx.strokeStyle =
+        y % 6 === 0
+          ? `rgba(10, 22, 46, ${alpha.toFixed(3)})`
+          : `rgba(68, 114, 178, ${(alpha * 0.6).toFixed(3)})`;
+      cctx.lineWidth = 1.2;
+      cctx.beginPath();
+      cctx.moveTo(0, y);
+      cctx.lineTo(size, y);
+      cctx.stroke();
+    }
+    for (let i = 0; i < 2000; i++) {
+      const x = (i * 101) % size;
+      const y = (i * 47 + Math.floor(i / 6)) % size;
+      bctx.fillStyle = i % 2 === 0 ? 'rgba(138,138,138,0.13)' : 'rgba(118,118,118,0.13)';
+      bctx.fillRect(x, y, 2, 2);
+    }
   } else {
     // Seamless satin frosted white acrylic
     cctx.fillStyle = '#F5F4F0';
@@ -140,6 +241,54 @@ export function createBoardFinishTextures(
       holeInteriorColor: 0x2a1b12,
       holeRimColor: 0x6b4d39,
       accentBrassColor: 0xd9b566,
+    };
+  }
+  if (finish === 'terracotta') {
+    return {
+      colorMap,
+      bumpMap,
+      roughness: 0.42,
+      metalness: 0.04,
+      plinthColor: 0x4c1f16,
+      holeInteriorColor: 0x4e2118,
+      holeRimColor: 0xa45746,
+      accentBrassColor: 0xe0bd72,
+    };
+  }
+  if (finish === 'slate') {
+    return {
+      colorMap,
+      bumpMap,
+      roughness: 0.56,
+      metalness: 0.08,
+      plinthColor: 0x161a20,
+      holeInteriorColor: 0x171b21,
+      holeRimColor: 0x485260,
+      accentBrassColor: 0xd6b672,
+    };
+  }
+  if (finish === 'emerald') {
+    return {
+      colorMap,
+      bumpMap,
+      roughness: 0.36,
+      metalness: 0.04,
+      plinthColor: 0x0d3023,
+      holeInteriorColor: 0x0e3325,
+      holeRimColor: 0x2e755c,
+      accentBrassColor: 0xe0c074,
+    };
+  }
+  if (finish === 'cobalt') {
+    return {
+      colorMap,
+      bumpMap,
+      roughness: 0.34,
+      metalness: 0.06,
+      plinthColor: 0x0f203d,
+      holeInteriorColor: 0x102240,
+      holeRimColor: 0x35588c,
+      accentBrassColor: 0xe2c278,
     };
   }
   return {
@@ -224,9 +373,9 @@ function drawDieFace(
 
   // Subtle recessed inner bevel highlight
   ctx.strokeStyle =
-    palette.id === 'white'
-      ? 'rgba(15, 23, 42, 0.10)'
-      : 'rgba(255, 255, 255, 0.16)';
+    getHexLuminance(palette.hex) > 0.62
+      ? 'rgba(15, 23, 42, 0.12)'
+      : 'rgba(255, 255, 255, 0.18)';
   ctx.lineWidth = 10;
   ctx.strokeRect(10, 10, size - 20, size - 20);
 

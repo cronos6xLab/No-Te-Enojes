@@ -23,7 +23,7 @@ import {
   getPlayerHomeCornerTrackIndex,
 } from '../game/engine';
 import type { GameState, MoveOption } from '../game/types';
-import { HOLES_PER_ARM, MARBLE_PALETTE, MARBLES_PER_PLAYER } from '../game/types';
+import { HOLES_PER_ARM, MARBLES_PER_PLAYER, resolvePlayerPalette } from '../game/types';
 import type { VoiceStatusSnapshot } from '../net/voiceChat';
 import type { CameraPreset } from '../scene/BoardViewport';
 import { DieFaceSvg } from './TitleEmblem';
@@ -167,9 +167,7 @@ export function GameHud({
         (p) => !p.isBot && !p.isHost && p.id !== localPlayerId,
       )
     : [];
-  const activePalette = activePlayer
-    ? MARBLE_PALETTE[activePlayer.color]
-    : MARBLE_PALETTE.red;
+  const activePalette = resolvePlayerPalette(activePlayer);
 
   const isLocalTurn =
     gameState.status === 'playing' &&
@@ -494,7 +492,7 @@ export function GameHud({
               </div>
               <ul className="space-y-1.5">
                 {kickableHumans.map((p) => {
-                  const pal = MARBLE_PALETTE[p.color];
+                  const pal = resolvePlayerPalette(p);
                   const isConfirming = confirmKickId === p.id;
                   return (
                     <li
@@ -678,6 +676,7 @@ export function GameHud({
                 <DieFaceSvg
                   value={gameState.diceValue}
                   color={activePlayer?.color ?? 'red'}
+                  customHex={activePlayer?.customHex}
                   size={26}
                 />
                 <span>
@@ -694,7 +693,7 @@ export function GameHud({
               {/* Player Marble Goal Progress Strip */}
               <div className="flex items-center gap-1.5 sm:gap-3 overflow-x-auto thin-scroll py-0.5">
                 {gameState.players.map((p, idx) => {
-                  const pal = MARBLE_PALETTE[p.color];
+                  const pal = resolvePlayerPalette(p);
                   const isCurrent = idx === gameState.currentPlayerIndex;
                   return (
                     <div

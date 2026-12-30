@@ -34,6 +34,7 @@ export interface BoardLayout {
 }
 
 export function getRecommendedArms(playerCount: number): BoardArms {
+  if (playerCount === 3) return 3;
   if (playerCount <= 4) return 4;
   if (playerCount === 5) return 5;
   if (playerCount === 6) return 6;
@@ -41,7 +42,7 @@ export function getRecommendedArms(playerCount: number): BoardArms {
 }
 
 export function getAllowedBoardArms(playerCount: number): BoardArms[] {
-  const all: BoardArms[] = [4, 5, 6, 8];
+  const all: BoardArms[] = [3, 4, 5, 6, 8];
   return all.filter((arms) => arms >= playerCount);
 }
 
@@ -74,8 +75,11 @@ export function getBoardDimensions(arms: BoardArms): BoardDimensions {
   const halfWidth = laneOffset + 0.54; // 1.98
 
   const halfStep = Math.PI / arms;
-  const rCorner = laneOffset / Math.sin(halfStep);
-  const rHub = laneOffset / Math.tan(halfStep);
+  // For the 3-arm triangular board (120deg), ensure comfortable hub clearance around the
+  // central brass medallion so deepest Meta holes and inner corners never crowd the center.
+  const rHub = Math.max(1.38, laneOffset / Math.tan(halfStep));
+  const rCorner =
+    arms === 3 ? 1.76 : laneOffset / Math.sin(halfStep);
   const rStart = rHub + stepSpacing;
   const rOut = rStart + 4 * stepSpacing;
   const rBase = rOut + 0.88;

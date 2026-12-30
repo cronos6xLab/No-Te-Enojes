@@ -8,12 +8,14 @@ export interface AnimationTrackerState {
   lastMoveSeq: number;
   lastActivePlayerId: string | null;
   lastActiveColor: MarbleColorId;
+  lastActiveCustomHex: string | null;
   lastActiveArmIndex: number;
 }
 
 export interface DiceRollAnimationTrigger {
   value: number;
   rollerColor: MarbleColorId;
+  rollerCustomHex: string | null;
   rollerArmIndex: number;
   seq: number;
 }
@@ -34,6 +36,7 @@ export function createInitialAnimationTracker(): AnimationTrackerState {
     lastMoveSeq: 0,
     lastActivePlayerId: null,
     lastActiveColor: 'red',
+    lastActiveCustomHex: null,
     lastActiveArmIndex: 0,
   };
 }
@@ -58,6 +61,7 @@ export function computeAnimationEvents(
   const currentMoveSeq = state.lastMove?.seq ?? 0;
   const activePlayer = state.players[state.currentPlayerIndex] ?? state.players[0];
   const activeColor: MarbleColorId = activePlayer?.color ?? 'red';
+  const activeCustomHex: string | null = activePlayer?.customHex ?? null;
   const activeArmIndex = activePlayer?.armIndex ?? 0;
 
   const baseNextTracker = (): AnimationTrackerState => ({
@@ -68,6 +72,7 @@ export function computeAnimationEvents(
     lastMoveSeq: currentMoveSeq,
     lastActivePlayerId: activePlayer?.id ?? null,
     lastActiveColor: activeColor,
+    lastActiveCustomHex: activeCustomHex,
     lastActiveArmIndex: activeArmIndex,
   });
 
@@ -123,6 +128,10 @@ export function computeAnimationEvents(
     triggerDiceRoll = {
       value: state.diceValue,
       rollerColor: rollerPlayer?.color ?? tracker.lastActiveColor ?? activeColor,
+      rollerCustomHex:
+        rollerPlayer !== undefined
+          ? (rollerPlayer.customHex ?? null)
+          : tracker.lastActiveCustomHex,
       rollerArmIndex:
         rollerPlayer?.armIndex ?? tracker.lastActiveArmIndex ?? activeArmIndex,
       seq: state.diceRollSeq,

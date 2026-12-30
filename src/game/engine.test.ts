@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   assignArmsForPlayers,
   buildBoardLayout,
+  getAllowedBoardArms,
   getRecommendedArms,
   resolveBoardArms,
 } from './boardGeometry';
@@ -11,6 +12,7 @@ import {
   changeLobbySettings,
   chooseBotMove,
   createGameState,
+  createInitialPlayers,
   getDistinctTacticalMoves,
   getPlayerHomeCornerTrackIndex,
   getPlayerMetaEntryTrackIndex,
@@ -20,30 +22,48 @@ import {
   kickPlayerInState,
   rollDiceInState,
 } from './engine';
-import { HOLES_PER_ARM, MARBLES_PER_PLAYER } from './types';
+import {
+  BOARD_FINISH_OPTIONS,
+  COLOR_ORDER,
+  createCustomPaletteEntry,
+  getPlayerColorKey,
+  HOLES_PER_ARM,
+  MARBLE_PALETTE,
+  MARBLES_PER_PLAYER,
+  normalizeHexColor,
+  resolvePlayerPalette,
+} from './types';
 
-test('board arm count adapts automatically to player count and supports independent override', () => {
+test('board arm count adapts automatically to player count and supports independent override including 3B triangular board', () => {
   assert.equal(getRecommendedArms(2), 4);
+  assert.equal(getRecommendedArms(3), 3);
   assert.equal(getRecommendedArms(4), 4);
   assert.equal(getRecommendedArms(5), 5);
   assert.equal(getRecommendedArms(6), 6);
   assert.equal(getRecommendedArms(7), 8);
   assert.equal(getRecommendedArms(8), 8);
 
-  // Independent board override: 3 players can play on a 6-arm or 8-arm board
+  assert.deepEqual(getAllowedBoardArms(2), [3, 4, 5, 6, 8]);
+  assert.deepEqual(getAllowedBoardArms(3), [3, 4, 5, 6, 8]);
+  assert.deepEqual(getAllowedBoardArms(4), [4, 5, 6, 8]);
+
+  // Independent board override: 2 players can pick triangular 3-arm board; 3 players can play on 6-arm or 8-arm
+  assert.equal(resolveBoardArms(2, 3), 3);
   assert.equal(resolveBoardArms(3, 6), 6);
   assert.equal(resolveBoardArms(2, 8), 8);
   // Cannot pick a board smaller than player count -> falls back to recommended
+  assert.equal(resolveBoardArms(4, 3), 4);
   assert.equal(resolveBoardArms(6, 4), 6);
 
   // Arm symmetry for 2 players on 6-arm board -> opposite arms [0, 3]
   assert.deepEqual(assignArmsForPlayers(2, 6), [0, 3]);
+  assert.deepEqual(assignArmsForPlayers(3, 3), [0, 1, 2]);
   assert.deepEqual(assignArmsForPlayers(4, 8), [0, 2, 4, 6]);
 });
 
-test('board geometry generates 14 track holes per arm (5 outer spaces in front of base) with zero NaN for 4, 5, 6, 8 arms', () => {
+test('board geometry generates 14 track holes per arm (5 outer spaces in front of base) with zero NaN and hub clearance for 3, 4, 5, 6, 8 arms', () => {
   assert.equal(HOLES_PER_ARM, 14);
-  for (const arms of [4, 5, 6, 8] as const) {
+  for (const arms of [3, 4, 5, 6, 8] as const) {
     const layout = buildBoardLayout(arms);
     assert.equal(layout.track.length, arms * 14);
     assert.equal(layout.base.length, arms);
@@ -62,6 +82,13 @@ test('board geometry generates 14 track holes per arm (5 outer spaces in front o
         `Outer track hole ${c} should align laterally with base hole ${c}`,
       );
     }
+    // Verify deepest Meta hole keeps generous clearance from Centro hole (center medallion)
+    const deepestMeta = layout.meta[0][MARBLES_PER_PLAYER - 1];
+    const distFromCenter = Math.hypot(deepestMeta.x, deepestMeta.z);
+    assert.ok(
+      distFromCenter > layout.dims.holeRadius * 3.5,
+      `Deepest Meta hole on ${arms}B must stay well clear of Centro hole`,
+    );
   }
 });
 
@@ -382,3 +409,70 @@ test('kicking a non-host human replaces them with a Bot in lobby and mid-game wi
   assert.equal(movedMarble.playerId, 'bot-kicked-mid');
   assert.equal(movedMarble.zone, 'track');
 });
+
+test('3-arm triangular board plays full turn, center shortcut with 3 corners, and Meta entry cleanly', () => {
+  let state = createGameState({
+    roomCode: 'TRI03',
+    targetPlayerCount: 3,
+    boardArmsMode: 'auto',
+    boardFinish: 'emerald',
+    status: 'playing',
+  });
+  assert.equal(state.boardArms, 3);
+  assert.equal(getTrackLength(state.boardArms), 42);
+  assert.equal(state.players.length, 3);
+
+  const p1 = state.players[0];
+  // Exit base on 6 -> lands at 5, extra turn granted
+  state = rollDiceInState(state, 6);
+  const exitMove = state.validMoves.find((m) => m.kind === 'exit_base')!;
+  state = applyMoveInState(state, exitMove.id);
+  assert.equal(state.currentPlayerIndex, 0);
+
+  // Move 6 steps rightward from 5 -> wraps 42-hole track cleanly onto 41!
+  state = rollDiceInState(state, 6);
+  const wrapAdvance = state.validMoves.find((m) => m.kind === 'advance')!;
+  assert.equal(wrapAdvance.toIndex, 41);
+
+  // Place marble in Centro -> rolling 1 offers all 3 inner corners (14, 28, 0) with home corner 14 first
+  state = {
+    ...state,
+    turnPhase: 'waiting_roll',
+    marbles: state.marbles.map((m) =>
+      m.id === `${p1.id}-m0` ? { ...m, zone: 'center', index: 0 } : m,
+    ),
+  };
+  const centerExits = getValidMoves(state, p1.id, 1).filter(
+    (m) => m.kind === 'exit_center',
+  );
+  assert.equal(centerExits.length, 3);
+  assert.equal(centerExits[0].toIndex, 14);
+});
+
+test('expanded 14 marble colors, 7 board finishes, and custom hex palette contrast work cleanly', () => {
+  assert.equal(COLOR_ORDER.length, 14);
+  assert.equal(Object.keys(MARBLE_PALETTE).length, 14);
+  assert.equal(BOARD_FINISH_OPTIONS.length, 7);
+
+  assert.equal(normalizeHexColor(' #ff2a85 '), '#FF2A85');
+  assert.equal(normalizeHexColor('00c896'), '#00C896');
+  assert.equal(normalizeHexColor('not-a-hex'), null);
+
+  const darkCustom = createCustomPaletteEntry('#1E1B4B');
+  assert.equal(darkCustom.hex, '#1E1B4B');
+  assert.equal(darkCustom.pipHex, '#FFFFFF');
+  assert.equal(darkCustom.textOnColor, '#FFFFFF');
+
+  const lightCustom = createCustomPaletteEntry('#FDE047');
+  assert.equal(lightCustom.hex, '#FDE047');
+  assert.equal(lightCustom.pipHex, '#1C1917');
+  assert.equal(lightCustom.textOnColor, '#1C1917');
+
+  const players = createInitialPlayers(3, 3, 'Ana', 'seat-1', true, 'turquoise', '#FF2A85');
+  assert.equal(players[0].color, 'turquoise');
+  assert.equal(players[0].customHex, '#FF2A85');
+  assert.equal(resolvePlayerPalette(players[0]).hex, '#FF2A85');
+  assert.equal(getPlayerColorKey(players[0]), 'custom:#FF2A85');
+  assert.notEqual(players[1].color, 'turquoise');
+});
+

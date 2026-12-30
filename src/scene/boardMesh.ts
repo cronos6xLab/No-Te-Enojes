@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import type { BoardLayout } from '../game/boardGeometry';
 import type { BoardFinish, PlayerState } from '../game/types';
-import { HOLES_PER_ARM, MARBLE_PALETTE } from '../game/types';
+import {
+  BOARD_FINISH_OPTIONS,
+  HOLES_PER_ARM,
+  resolvePlayerPalette,
+} from '../game/types';
 import {
   createBoardFinishTextures,
   createContactShadowTexture,
@@ -30,7 +34,11 @@ function createStarBoardShape(layout: BoardLayout): THREE.Shape {
 
     // Inner-left junction point (valley between arm k-1 and arm k)
     const valleyAngle = a - stepAngle * 0.5;
-    const valleyR = Math.max(rHub * 1.06, halfWidth / Math.sin(stepAngle * 0.5));
+    const valleyR = Math.max(
+      layout.dims.rCorner + 0.56,
+      rHub * 1.06,
+      halfWidth / Math.sin(stepAngle * 0.5),
+    );
     pts.push([Math.sin(valleyAngle) * valleyR, Math.cos(valleyAngle) * valleyR]);
 
     // Outer-left chamfered tip
@@ -224,7 +232,8 @@ export function buildBoardRig(
   );
   const hubOutline = new THREE.Mesh(hubOutlineGeo, hubOutlineMat);
   hubOutline.rotation.x = -Math.PI / 2;
-  hubOutline.rotation.z = Math.PI / arms;
+  // Align RingGeometry vertices precisely onto the inner corner holes for all N (3, 4, 5, 6, 8)
+  hubOutline.rotation.z = Math.PI / 2 + Math.PI / arms;
   hubOutline.position.y = topY + 0.01;
   group.add(hubOutline);
 
@@ -253,10 +262,12 @@ export function buildBoardRig(
     const vz = Math.sin(angle);
 
     const player = playerByArm.get(arm);
+    const isDarkBoard =
+      BOARD_FINISH_OPTIONS.find((opt) => opt.id === finish)?.isDark ?? false;
     const laneColorHex = player
-      ? MARBLE_PALETTE[player.color].laneHex
-      : finish === 'walnut'
-        ? '#6B5241'
+      ? resolvePlayerPalette(player).laneHex
+      : isDarkBoard
+        ? '#6B7280'
         : '#CBC3B4';
 
     const laneMat = trackDispose(
@@ -383,7 +394,7 @@ export function buildBoardRig(
     const arrowMat = trackDispose(
       new THREE.MeshStandardMaterial({
         color: player
-          ? MARBLE_PALETTE[player.color].laneHex
+          ? resolvePlayerPalette(player).laneHex
           : finishTex.accentBrassColor,
         roughness: 0.35,
         metalness: 0.2,

@@ -13,10 +13,9 @@ import type {
   BoardArms,
   BoardFinish,
   GameState,
-  MarbleColorId,
   MoveOption,
 } from '../game/types';
-import { MARBLE_PALETTE } from '../game/types';
+import { getPlayerColorKey, resolvePlayerPalette } from '../game/types';
 import { buildBoardRig } from './boardMesh';
 import type { BuiltBoardRig } from './boardMesh';
 import {
@@ -69,7 +68,7 @@ interface ActiveDiceAnim {
   totalSpin: number;
   bounceScale: number;
   value: number;
-  rollerColor: MarbleColorId;
+  rollerColorKey: string;
 }
 
 interface TargetMarkerEntry {
@@ -480,7 +479,7 @@ export function BoardViewport({
 
     function rebuildBoardIfNeeded(st: GameState) {
       const playerSig = st.players
-        .map((p) => `${p.armIndex}:${p.color}`)
+        .map((p) => `${p.armIndex}:${getPlayerColorKey(p)}`)
         .join('|');
       if (
         currentArms === st.boardArms &&
@@ -661,7 +660,7 @@ export function BoardViewport({
 
       const topY = getTopY();
       const marbleRadius = layout.dims.marbleRadius;
-      const playerRingHex = MARBLE_PALETTE[active.color].ringHex;
+      const playerRingHex = resolvePlayerPalette(active).ringHex;
 
       for (const mv of previewMoves) {
         const accentHex = getMoveAccentHex(mv, playerRingHex);
@@ -910,7 +909,7 @@ export function BoardViewport({
               fromPt.x,
               topY + 0.3,
               fromPt.z,
-              MARBLE_PALETTE[victimOwner.color].hex,
+              resolvePlayerPalette(victimOwner).hex,
               22,
             );
             cameraTrauma = 0.55;
@@ -936,7 +935,7 @@ export function BoardViewport({
             dest.x,
             topY + 0.25,
             dest.z,
-            MARBLE_PALETTE[ev.playerColor].hex,
+            resolvePlayerPalette(ev.playerColor, ev.playerCustomHex).hex,
             16,
           );
           soundEngine.playMetaGoal();
@@ -956,9 +955,13 @@ export function BoardViewport({
         if (!owner) continue;
         let vis = marbleVisuals.get(m.id);
 
-        // Recreate if color changed in lobby
-        if (vis && vis.root.userData.color !== owner.color) {
+        const ownerColorKey = getPlayerColorKey(owner);
+        // Recreate if color or custom hex changed in lobby / preview
+        if (vis && vis.root.userData.colorKey !== ownerColorKey) {
           marblesContainer.remove(vis.root);
+          if (vis.ring.material instanceof THREE.Material) {
+            vis.ring.material.dispose();
+          }
           marbleVisuals.delete(m.id);
           vis = undefined;
         }
@@ -967,10 +970,11 @@ export function BoardViewport({
           vis = marbleFactory.createMarble(
             m.id,
             m.playerId,
-            owner.color,
+            resolvePlayerPalette(owner),
+            ownerColorKey,
             m.marbleIndex,
           );
-          vis.root.userData.color = owner.color;
+          vis.root.userData.colorKey = ownerColorKey;
           marblesContainer.add(vis.root);
           marbleVisuals.set(m.id, vis);
         }
@@ -1009,7 +1013,15 @@ export function BoardViewport({
         const qSpinY = new THREE.Quaternion().setFromAxisAngle(_upAxis, spinY);
         const finalQuat = qSpinY.multiply(qUp);
 
-        dieRig.setColor(rollEv.rollerColor);
+        const rollerPalette = resolvePlayerPalette(
+          rollEv.rollerColor,
+          rollEv.rollerCustomHex,
+        );
+        const rollerColorKey = getPlayerColorKey({
+          color: rollEv.rollerColor,
+          customHex: rollEv.rollerCustomHex,
+        });
+        dieRig.setColor(rollerPalette, rollerColorKey);
         activeDiceAnim = {
           elapsed: 0,
           duration: isSoftwareGl ? 0.36 : 0.64,
@@ -1020,15 +1032,16 @@ export function BoardViewport({
           totalSpin: Math.PI * 4.5,
           bounceScale: boardScale,
           value: rollEv.value,
-          rollerColor: rollEv.rollerColor,
+          rollerColorKey,
         };
         if (container) {
           container.dataset.lastDiceSeq = String(rollEv.seq);
         }
         soundEngine.playDiceRoll();
       } else if (!activeDiceAnim) {
-        const dieColor: MarbleColorId = activePlayer?.color ?? 'red';
-        dieRig.setColor(dieColor);
+        const diePalette = resolvePlayerPalette(activePlayer);
+        const dieColorKey = getPlayerColorKey(activePlayer);
+        dieRig.setColor(diePalette, dieColorKey);
         const restPos = getDieRestPosition();
         dieRig.root.position.copy(restPos);
         dieRig.cubeGroup.position.set(0, 0.38, 0);
@@ -1310,9 +1323,12 @@ export function BoardViewport({
             cur.status === 'playing' &&
             cur.turnPhase === 'waiting_roll' &&
             nextActive &&
-            nextActive.color !== anim.rollerColor
+            getPlayerColorKey(nextActive) !== anim.rollerColorKey
           ) {
-            dieRig.setColor(nextActive.color);
+            dieRig.setColor(
+              resolvePlayerPalette(nextActive),
+              getPlayerColorKey(nextActive),
+            );
             dieRig.root.position.copy(getDieRestPositionForArm(nextActive.armIndex));
             needsAnotherFrame = true;
           }

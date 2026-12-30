@@ -1,6 +1,12 @@
 import { useState } from 'react';
-import { ArrowRight, Play, Plus, Trash2, Users, X } from 'lucide-react';
-import type { BoardArms, BoardFinish } from '../game/types';
+import { ArrowRight, Pipette, Play, Plus, Trash2, Users, X } from 'lucide-react';
+import type { BoardArms, BoardFinish, MarbleColorId } from '../game/types';
+import {
+  BOARD_FINISH_OPTIONS,
+  COLOR_ORDER,
+  MARBLE_PALETTE,
+  resolvePlayerPalette,
+} from '../game/types';
 import type { SavedHostRoom } from '../net/hostRooms';
 import { TitleEmblem } from './TitleEmblem';
 
@@ -10,8 +16,11 @@ interface TitleScreenProps {
   initialJoinCode: string;
   previewArms: BoardArms;
   previewFinish: BoardFinish;
+  preferredColor: MarbleColorId;
+  preferredCustomHex: string | null;
   onPreviewArmsChange: (arms: BoardArms) => void;
   onPreviewFinishChange: (finish: BoardFinish) => void;
+  onPreferredColorChange: (color: MarbleColorId, customHex: string | null) => void;
   onQuickPlay: () => void;
   onCreateOnlineRoom: () => void;
   onJoinOnlineRoom: (code: string) => void;
@@ -38,8 +47,11 @@ export function TitleScreen({
   initialJoinCode,
   previewArms,
   previewFinish,
+  preferredColor,
+  preferredCustomHex,
   onPreviewArmsChange,
   onPreviewFinishChange,
+  onPreferredColorChange,
   onQuickPlay,
   onCreateOnlineRoom,
   onJoinOnlineRoom,
@@ -53,6 +65,11 @@ export function TitleScreen({
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [localError, setLocalError] = useState<string | null>(null);
   const [confirmDeleteCode, setConfirmDeleteCode] = useState<string | null>(null);
+
+  const activeFinishMeta =
+    BOARD_FINISH_OPTIONS.find((f) => f.id === previewFinish) ?? BOARD_FINISH_OPTIONS[0];
+  const activeColorPalette = resolvePlayerPalette(preferredColor, preferredCustomHex);
+  const isCustomActive = Boolean(preferredCustomHex);
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -273,23 +290,28 @@ export function TitleScreen({
             </section>
           )}
 
-          {/* Minimalist live 3D board showcase switcher */}
-          <div className="mt-4 sm:mt-5 pt-4 border-t border-stone-200/90 space-y-2.5">
+          {/* Minimalist live 3D board & color showcase switcher */}
+          <div className="mt-4 sm:mt-5 pt-4 border-t border-stone-200/90 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-stone-500">
-                Vista tablero
+                Brazos
               </span>
               <div
                 role="group"
                 aria-label="Seleccionar tablero de vista previa"
-                className="flex items-center gap-1 p-0.5 bg-stone-200/75 rounded-lg"
+                className="flex items-center gap-0.5 p-0.5 bg-stone-200/75 rounded-lg"
               >
-                {([4, 5, 6, 8] as BoardArms[]).map((arms) => (
+                {([3, 4, 5, 6, 8] as BoardArms[]).map((arms) => (
                   <button
                     key={arms}
                     type="button"
+                    aria-label={
+                      arms === 3
+                        ? 'Tablero triangular de 3 brazos'
+                        : `Tablero de ${arms} brazos`
+                    }
                     onClick={() => onPreviewArmsChange(arms)}
-                    className={`px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2 py-1.5 sm:py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                       previewArms === arms
                         ? 'bg-white text-stone-900 shadow-xs'
                         : 'text-stone-600 hover:text-stone-900'
@@ -302,34 +324,112 @@ export function TitleScreen({
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-stone-500">
-                Material
+              <span className="text-xs font-medium text-stone-500 whitespace-nowrap">
+                Tablero ·{' '}
+                <span className="text-stone-800">{activeFinishMeta.label}</span>
               </span>
               <div
                 role="group"
-                aria-label="Seleccionar acabado del tablero"
-                className="flex items-center gap-1 p-0.5 bg-stone-200/75 rounded-lg"
+                aria-label="Seleccionar color del tablero"
+                className="flex items-center gap-1.5 shrink-0"
               >
-                {(
-                  [
-                    { id: 'birch', label: 'Madera' },
-                    { id: 'acrylic', label: 'Acrílico' },
-                    { id: 'walnut', label: 'Nogal' },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onPreviewFinishChange(item.id)}
-                    className={`px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                      previewFinish === item.id
-                        ? 'bg-white text-stone-900 shadow-xs'
-                        : 'text-stone-600 hover:text-stone-900'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
+                {BOARD_FINISH_OPTIONS.map((item) => {
+                  const selected = previewFinish === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={item.label}
+                      aria-label={`Tablero ${item.label}`}
+                      aria-pressed={selected}
+                      onClick={() => onPreviewFinishChange(item.id)}
+                      className={`w-6 h-6 rounded-md transition-transform cursor-pointer shrink-0 ${
+                        selected
+                          ? 'ring-2 ring-stone-900 ring-offset-1 scale-105'
+                          : 'border border-stone-900/20 hover:scale-110'
+                      }`}
+                      style={{ backgroundColor: item.swatchHex }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-stone-500">
+                  Tu color ·{' '}
+                  <span className="text-stone-800">
+                    {isCustomActive
+                      ? activeColorPalette.hex
+                      : activeColorPalette.nameEs}
+                  </span>
+                </span>
+                <span className="text-[11px] text-stone-400">
+                  O crea el tuyo
+                </span>
+              </div>
+              <div
+                role="group"
+                aria-label="Elegir o crear tu color de canicas"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {COLOR_ORDER.map((c) => {
+                  const pal = MARBLE_PALETTE[c];
+                  const selected = !isCustomActive && preferredColor === c;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      title={pal.nameEs}
+                      aria-label={`Color ${pal.nameEs}`}
+                      aria-pressed={selected}
+                      onClick={() => onPreferredColorChange(c, null)}
+                      className={`w-6 h-6 rounded-full transition-transform cursor-pointer shrink-0 ${
+                        selected
+                          ? 'ring-2 ring-stone-900 ring-offset-1 scale-105'
+                          : 'border border-stone-900/20 hover:scale-110'
+                      }`}
+                      style={{ backgroundColor: pal.hex }}
+                    />
+                  );
+                })}
+                <label
+                  title="Crear tu propio color"
+                  className={`relative w-6 h-6 rounded-full cursor-pointer flex items-center justify-center transition-transform shrink-0 ${
+                    isCustomActive
+                      ? 'ring-2 ring-stone-900 ring-offset-1 scale-105'
+                      : 'border border-stone-900/25 hover:scale-110'
+                  }`}
+                  style={
+                    isCustomActive
+                      ? {
+                          backgroundColor: activeColorPalette.hex,
+                          color: activeColorPalette.textOnColor,
+                        }
+                      : {
+                          background:
+                            'conic-gradient(from 0deg, #EF4444, #F59E0B, #10B981, #3B82F6, #8B5CF6, #EC4899, #EF4444)',
+                        }
+                  }
+                >
+                  <input
+                    type="color"
+                    aria-label="Crear tu propio color"
+                    value={preferredCustomHex ?? activeColorPalette.hex}
+                    onChange={(e) =>
+                      onPreferredColorChange(preferredColor, e.target.value)
+                    }
+                    className="sr-only"
+                  />
+                  {isCustomActive ? (
+                    <Pipette className="w-3 h-3 pointer-events-none" />
+                  ) : (
+                    <span className="w-3.5 h-3.5 rounded-full bg-white/95 text-stone-900 flex items-center justify-center pointer-events-none shadow-2xs">
+                      <Plus className="w-2.5 h-2.5 stroke-[2.5]" />
+                    </span>
+                  )}
+                </label>
               </div>
             </div>
           </div>

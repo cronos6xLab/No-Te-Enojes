@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import type { ColorPaletteEntry, MarbleColorId } from '../game/types';
-import { MARBLE_PALETTE } from '../game/types';
+import type { ColorPaletteEntry } from '../game/types';
+import { getHexLuminance, MARBLE_PALETTE } from '../game/types';
 import {
   createColoredDiceMaterials,
   createContactShadowTexture,
@@ -21,8 +21,8 @@ export class MarbleAssetFactory {
   private shadowGeo: THREE.CircleGeometry;
   private ringGeo: THREE.RingGeometry;
   private shadowTex: THREE.CanvasTexture;
-  private outerMats = new Map<MarbleColorId, THREE.MeshPhysicalMaterial>();
-  private coreMats = new Map<MarbleColorId, THREE.MeshStandardMaterial>();
+  private outerMats = new Map<string, THREE.MeshPhysicalMaterial>();
+  private coreMats = new Map<string, THREE.MeshStandardMaterial>();
   private shadowMat: THREE.MeshBasicMaterial;
   private isSoftwareGl: boolean;
 
@@ -45,14 +45,15 @@ export class MarbleAssetFactory {
     });
   }
 
-  private getMaterials(color: MarbleColorId) {
-    let outer = this.outerMats.get(color);
-    let core = this.coreMats.get(color);
+  private getMaterials(palette: ColorPaletteEntry, colorKey: string) {
+    let outer = this.outerMats.get(colorKey);
+    let core = this.coreMats.get(colorKey);
     if (!outer || !core) {
-      const entry = MARBLE_PALETTE[color];
+      const lum = getHexLuminance(palette.hex);
+      const isOpaqueTone = lum > 0.78 || lum < 0.04;
       // Rich artisan glass marble look with clearcoat + jewel depth
       outer = new THREE.MeshPhysicalMaterial({
-        color: entry.hex,
+        color: palette.hex,
         roughness: 0.1,
         metalness: 0.08,
         clearcoat: 1.0,
@@ -60,17 +61,17 @@ export class MarbleAssetFactory {
         reflectivity: 0.9,
         envMapIntensity: 0.78,
         transparent: true,
-        opacity: color === 'white' || color === 'black' ? 0.98 : 0.93,
+        opacity: isOpaqueTone ? 0.98 : 0.93,
       });
       core = new THREE.MeshStandardMaterial({
-        color: entry.coreHex,
-        emissive: entry.coreHex,
+        color: palette.coreHex,
+        emissive: palette.coreHex,
         emissiveIntensity: 0.22,
         roughness: 0.35,
         metalness: 0.2,
       });
-      this.outerMats.set(color, outer);
-      this.coreMats.set(color, core);
+      this.outerMats.set(colorKey, outer);
+      this.coreMats.set(colorKey, core);
     }
     return { outer, core };
   }
@@ -78,10 +79,11 @@ export class MarbleAssetFactory {
   public createMarble(
     marbleId: string,
     playerId: string,
-    color: MarbleColorId,
+    palette: ColorPaletteEntry,
+    colorKey: string,
     seedIndex: number,
   ): MarbleVisual {
-    const { outer, core } = this.getMaterials(color);
+    const { outer, core } = this.getMaterials(palette, colorKey);
 
     const root = new THREE.Group();
     const body = new THREE.Group();
@@ -105,7 +107,7 @@ export class MarbleAssetFactory {
 
     // 3. Highlighted selection ring (visible when marble has a legal move!)
     const ringMat = new THREE.MeshBasicMaterial({
-      color: MARBLE_PALETTE[color].ringHex,
+      color: palette.ringHex,
       transparent: true,
       opacity: 0.92,
       depthWrite: false,
@@ -147,8 +149,8 @@ export class ColoredDieRig {
   private shadowGeo: THREE.CircleGeometry;
   private shadowTex: THREE.CanvasTexture;
   private shadowMat: THREE.MeshBasicMaterial;
-  private materialsByColor = new Map<MarbleColorId, THREE.MeshPhysicalMaterial[]>();
-  private currentColor: MarbleColorId = 'red';
+  private materialsByColor = new Map<string, THREE.MeshPhysicalMaterial[]>();
+  private currentColorKey = 'red';
   private anisotropy: number;
 
   constructor(anisotropy: number, isSoftwareGl: boolean) {
@@ -161,7 +163,7 @@ export class ColoredDieRig {
     // Subtle corner-rounded core sphere blends seams nicely at grazing angles
     this.innerGeo = new THREE.SphereGeometry(size * 0.54, 16, 12);
 
-    const initialMats = this.getColorMaterials('red');
+    const initialMats = this.getColorMaterials(MARBLE_PALETTE.red, 'red');
     this.cubeMesh = new THREE.Mesh(this.geo, initialMats);
     this.cubeMesh.castShadow = !isSoftwareGl;
     this.cubeMesh.receiveShadow = !isSoftwareGl;
@@ -194,23 +196,25 @@ export class ColoredDieRig {
     this.root.add(this.cubeGroup);
   }
 
-  private getColorMaterials(color: MarbleColorId): THREE.MeshPhysicalMaterial[] {
-    let mats = this.materialsByColor.get(color);
+  private getColorMaterials(
+    palette: ColorPaletteEntry,
+    colorKey: string,
+  ): THREE.MeshPhysicalMaterial[] {
+    let mats = this.materialsByColor.get(colorKey);
     if (!mats) {
-      const palette: ColorPaletteEntry = MARBLE_PALETTE[color];
       mats = createColoredDiceMaterials(palette, this.anisotropy);
-      this.materialsByColor.set(color, mats);
+      this.materialsByColor.set(colorKey, mats);
     }
     return mats;
   }
 
-  public setColor(color: MarbleColorId): void {
-    if (this.currentColor === color) return;
-    this.currentColor = color;
-    this.cubeMesh.material = this.getColorMaterials(color);
+  public setColor(palette: ColorPaletteEntry, colorKey: string): void {
+    if (this.currentColorKey === colorKey) return;
+    this.currentColorKey = colorKey;
+    this.cubeMesh.material = this.getColorMaterials(palette, colorKey);
     const inner = this.cubeGroup.children[1] as THREE.Mesh | undefined;
     if (inner && inner.material instanceof THREE.MeshStandardMaterial) {
-      inner.material.color.set(MARBLE_PALETTE[color].hex);
+      inner.material.color.set(palette.hex);
     }
   }
 

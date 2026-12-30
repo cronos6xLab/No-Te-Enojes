@@ -7,7 +7,15 @@ import type {
 } from '../game/types';
 
 export type ClientMessage =
-  | { type: 'room:create'; playerName: string; targetPlayerCount?: number; boardArmsMode?: 'auto' | BoardArms; boardFinish?: BoardFinish }
+  | {
+      type: 'room:create';
+      playerName: string;
+      targetPlayerCount?: number;
+      boardArmsMode?: 'auto' | BoardArms;
+      boardFinish?: BoardFinish;
+      preferredColor?: MarbleColorId;
+      customHex?: string | null;
+    }
   | { type: 'room:join'; roomCode: string; playerName: string }
   | { type: 'room:leave' }
   | {
@@ -17,7 +25,7 @@ export type ClientMessage =
       boardFinish?: BoardFinish;
       rules?: Partial<GameRulesConfig>;
     }
-  | { type: 'room:pick_color'; color: MarbleColorId }
+  | { type: 'room:pick_color'; color: MarbleColorId; customHex?: string | null }
   | { type: 'room:kick'; playerId: string }
   | { type: 'room:start' }
   | { type: 'room:restart' }

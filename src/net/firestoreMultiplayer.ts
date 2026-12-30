@@ -41,7 +41,7 @@ import type {
   MarbleColorId,
   PlayerState,
 } from '../game/types';
-import { COLOR_ORDER } from '../game/types';
+import { COLOR_ORDER, normalizeHexColor } from '../game/types';
 import type {
   ClientMessage,
   MultiplayerTransport,
@@ -55,7 +55,7 @@ type MessageHandler = (msg: ServerMessage) => void;
 interface RoomDocData extends Omit<GameState, 'boardArmsMode'> {
   hostUid: string;
   memberUids: string[];
-  boardArmsMode: 'auto' | '4' | '5' | '6' | '8';
+  boardArmsMode: 'auto' | '3' | '4' | '5' | '6' | '8';
 }
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -74,6 +74,7 @@ function sanitizeName(raw: string | undefined, fallback: string): string {
 }
 
 function parseBoardArmsMode(raw: unknown): 'auto' | BoardArms {
+  if (raw === '3' || raw === 3) return 3;
   if (raw === '4' || raw === 4) return 4;
   if (raw === '5' || raw === 5) return 5;
   if (raw === '6' || raw === 6) return 6;
@@ -81,8 +82,10 @@ function parseBoardArmsMode(raw: unknown): 'auto' | BoardArms {
   return 'auto';
 }
 
-function serializeBoardArmsMode(mode: 'auto' | BoardArms): 'auto' | '4' | '5' | '6' | '8' {
-  return mode === 'auto' ? 'auto' : (String(mode) as '4' | '5' | '6' | '8');
+function serializeBoardArmsMode(
+  mode: 'auto' | BoardArms,
+): 'auto' | '3' | '4' | '5' | '6' | '8' {
+  return mode === 'auto' ? 'auto' : (String(mode) as '3' | '4' | '5' | '6' | '8');
 }
 
 function docToGameState(data: DocumentData): GameState {
@@ -355,7 +358,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
           await this.handleRoomSettings(msg);
           break;
         case 'room:pick_color':
-          await this.handlePickColor(msg.color);
+          await this.handlePickColor(msg.color, msg.customHex);
           break;
         case 'room:kick':
           await this.handleKickPlayer(msg.playerId);
@@ -448,6 +451,8 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
         hostName,
         uid,
         true,
+        msg.preferredColor,
+        msg.customHex,
       );
       const state = createGameState({
         roomCode: candidateCode,
@@ -776,42 +781,89 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     await queued;
   }
 
-  private async handlePickColor(color: MarbleColorId): Promise<void> {
+  private async handlePickColor(
+    color: MarbleColorId,
+    customHex?: string | null,
+  ): Promise<void> {
     const code = this.activeRoomCode;
     const uid = this.requireUid();
     if (!code) return;
 
+    const normalizedCustom = normalizeHexColor(customHex);
+
+    // Apply optimistic 0ms update locally while in lobby so 3D board & swatches respond immediately
+    const currentLocal = this.latestState;
+    if (currentLocal && currentLocal.status === 'lobby') {
+      const localPlayers = currentLocal.players.map((p) => ({ ...p }));
+      const localMe = localPlayers.find((p) => p.id === uid);
+      if (localMe) {
+        if (normalizedCustom) {
+          localMe.customHex = normalizedCustom;
+        } else {
+          const holder = localPlayers.find(
+            (p) => !p.customHex && p.color === color && p.id !== uid,
+          );
+          if (!holder || holder.isBot) {
+            if (holder && holder.isBot) {
+              holder.color = localMe.color;
+            }
+            localMe.color = color;
+            localMe.customHex = null;
+          }
+        }
+        const optimisticNext: GameState = { ...currentLocal, players: localPlayers };
+        this.latestState = optimisticNext;
+        this.emit({ type: 'room:state', state: optimisticNext });
+      }
+    }
+
     const roomRef = doc(db, 'rooms', code);
     const roomPath = `rooms/${code}`;
-    try {
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(roomRef);
-        if (!snap.exists()) return;
-        const raw = snap.data();
-        if (raw.status !== 'lobby') return;
+    const writeTask = async () => {
+      if (this.activeRoomCode !== code) return;
+      try {
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(roomRef);
+          if (!snap.exists()) return;
+          const raw = snap.data();
+          if (raw.status !== 'lobby') return;
 
-        const current = docToGameState(raw);
-        const nextPlayers = current.players.map((p) => ({ ...p }));
-        const me = nextPlayers.find((p) => p.id === uid);
-        if (!me || me.color === color) return;
+          const current = docToGameState(raw);
+          const nextPlayers = current.players.map((p) => ({ ...p }));
+          const me = nextPlayers.find((p) => p.id === uid);
+          if (!me) return;
 
-        const holder = nextPlayers.find((p) => p.color === color);
-        if (holder && !holder.isBot && holder.id !== uid) {
-          return;
-        }
-        if (holder && holder.isBot) {
-          holder.color = me.color;
-        }
-        me.color = color;
+          if (normalizedCustom) {
+            if (me.customHex === normalizedCustom) return;
+            me.customHex = normalizedCustom;
+          } else {
+            if (me.color === color && !me.customHex) return;
+            const holder = nextPlayers.find(
+              (p) => !p.customHex && p.color === color && p.id !== uid,
+            );
+            if (holder && !holder.isBot) {
+              return;
+            }
+            if (holder && holder.isBot) {
+              holder.color = me.color;
+            }
+            me.color = color;
+            me.customHex = null;
+          }
 
-        tx.update(roomRef, {
-          players: nextPlayers,
-          updatedAt: serverTimestamp(),
+          tx.update(roomRef, {
+            players: nextPlayers,
+            updatedAt: serverTimestamp(),
+          });
         });
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, roomPath);
-    }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, roomPath);
+      }
+    };
+
+    const queued = this.turnWriteQueue.catch(() => {}).then(writeTask);
+    this.turnWriteQueue = queued;
+    await queued;
   }
 
   private async handleKickPlayer(targetPlayerId: string): Promise<void> {
@@ -953,12 +1005,15 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
     // Finished rooms are terminally locked in Firestore rules -> spin up a fresh room cleanly
     if (this.latestRoomMeta?.status === 'finished' && this.latestState) {
       const prev = this.latestState;
+      const prevHost = prev.players.find((p) => p.id === uid) ?? prev.players[0];
       await this.handleCreateRoom({
         type: 'room:create',
         playerName: this.activePlayerName,
         targetPlayerCount: prev.targetPlayerCount,
         boardArmsMode: prev.boardArmsMode,
         boardFinish: prev.boardFinish,
+        preferredColor: prevHost?.color,
+        customHex: prevHost?.customHex ?? null,
       });
       return;
     }

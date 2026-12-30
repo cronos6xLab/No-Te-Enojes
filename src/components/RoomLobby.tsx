@@ -10,7 +10,9 @@ import {
   Mic,
   MicOff,
   PhoneOff,
+  Pipette,
   Play,
+  Plus,
   RefreshCw,
   UserX,
   VolumeX,
@@ -24,7 +26,12 @@ import type {
   GameState,
   MarbleColorId,
 } from '../game/types';
-import { COLOR_ORDER, MARBLE_PALETTE } from '../game/types';
+import {
+  BOARD_FINISH_OPTIONS,
+  COLOR_ORDER,
+  MARBLE_PALETTE,
+  resolvePlayerPalette,
+} from '../game/types';
 import type { VoiceStatusSnapshot } from '../net/voiceChat';
 
 interface RoomLobbyProps {
@@ -37,7 +44,7 @@ interface RoomLobbyProps {
     boardFinish?: BoardFinish;
     rules?: Partial<GameRulesConfig>;
   }) => void;
-  onPickColor: (color: MarbleColorId) => void;
+  onPickColor: (color: MarbleColorId, customHex?: string | null) => void;
   onKickPlayer: (playerId: string) => void;
   onStartGame: () => void;
   onLeaveRoom: () => void;
@@ -90,9 +97,14 @@ export function RoomLobby({
 
   const humanUsedColors = new Set(
     gameState.players
-      .filter((p) => !p.isBot && p.id !== localPlayerId)
+      .filter((p) => !p.isBot && p.id !== localPlayerId && !p.customHex)
       .map((p) => p.color),
   );
+  const activeFinishMeta =
+    BOARD_FINISH_OPTIONS.find((f) => f.id === gameState.boardFinish) ??
+    BOARD_FINISH_OPTIONS[0];
+  const localPalette = localPlayer ? resolvePlayerPalette(localPlayer) : null;
+  const localHasCustom = Boolean(localPlayer?.customHex);
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-end lg:justify-center items-center lg:items-start p-3 sm:p-5 lg:p-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pb-6">
@@ -252,17 +264,21 @@ export function RoomLobby({
               Tablero 3D
             </span>
             <span className="text-xs text-stone-500">
-              Actual: {gameState.boardArms} brazos
+              Actual:{' '}
+              {gameState.boardArms === 3
+                ? 'Triangular (3B)'
+                : `${gameState.boardArms} brazos`}
             </span>
           </div>
           <div
             role="group"
             aria-label="Tipo de tablero"
-            className="grid grid-cols-5 gap-1 p-1 bg-stone-200/75 rounded-xl"
+            className="grid grid-cols-6 gap-1 p-1 bg-stone-200/75 rounded-xl"
           >
             {(
               [
                 { id: 'auto', label: 'Auto' },
+                { id: 3, label: '3B' },
                 { id: 4, label: '4B' },
                 { id: 5, label: '5B' },
                 { id: 6, label: '6B' },
@@ -292,36 +308,38 @@ export function RoomLobby({
           </div>
 
           {/* Board Finish */}
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-xs font-semibold text-stone-800">
-              Acabado
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="text-xs font-semibold text-stone-800 truncate">
+              Tablero ·{' '}
+              <span className="font-normal text-stone-500">
+                {activeFinishMeta.label}
+              </span>
             </span>
             <div
               role="group"
-              aria-label="Acabado del tablero"
-              className="flex items-center gap-1 p-0.5 bg-stone-200/75 rounded-lg"
+              aria-label="Color del tablero"
+              className="flex items-center gap-1.5 shrink-0"
             >
-              {(
-                [
-                  { id: 'birch', label: 'Madera' },
-                  { id: 'acrylic', label: 'Acrílico' },
-                  { id: 'walnut', label: 'Nogal' },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  disabled={!isHost}
-                  onClick={() => onUpdateSettings({ boardFinish: f.id })}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
-                    gameState.boardFinish === f.id
-                      ? 'bg-white text-stone-900 shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+              {BOARD_FINISH_OPTIONS.map((f) => {
+                const selected = gameState.boardFinish === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    disabled={!isHost}
+                    title={f.label}
+                    aria-label={`Tablero ${f.label}`}
+                    aria-pressed={selected}
+                    onClick={() => onUpdateSettings({ boardFinish: f.id })}
+                    className={`w-6 h-6 rounded-md transition-transform cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 ${
+                      selected
+                        ? 'ring-2 ring-stone-900 ring-offset-1 scale-105'
+                        : 'border border-stone-900/20 hover:scale-110'
+                    }`}
+                    style={{ backgroundColor: f.swatchHex }}
+                  />
+                );
+              })}
             </div>
           </div>
 
@@ -368,7 +386,7 @@ export function RoomLobby({
 
           <ul className="space-y-1.5">
             {gameState.players.map((p) => {
-              const pal = MARBLE_PALETTE[p.color];
+              const pal = resolvePlayerPalette(p);
               const isMe = p.id === localPlayerId;
               const canKick = isHost && !isMe && !p.isBot && !p.isHost;
               const isConfirming = confirmKickId === p.id;
@@ -390,7 +408,7 @@ export function RoomLobby({
                   <div className="flex items-center gap-1.5 shrink-0">
                     {!isConfirming && (
                       <span className="text-xs text-stone-500 whitespace-nowrap">
-                        {pal.nameEs}
+                        {p.customHex ? pal.hex : pal.nameEs}
                         {isMe ? ' · Tú' : p.isBot ? ' · Bot' : ''}
                         {p.isHost ? ' · Anfitrión' : ''}
                       </span>
@@ -435,31 +453,78 @@ export function RoomLobby({
             })}
           </ul>
 
-          {/* Own color selector */}
-          {localPlayer && (
-            <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-stone-500">Tu color:</span>
-              <div className="flex items-center gap-2 sm:gap-1.5">
+          {/* Own color selector (14 presets + custom hex creator) */}
+          {localPlayer && localPalette && (
+            <div className="pt-1 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-stone-500">
+                  Tu color ·{' '}
+                  <span className="font-medium text-stone-800">
+                    {localHasCustom ? localPalette.hex : localPalette.nameEs}
+                  </span>
+                </span>
+                <span className="text-[11px] text-stone-400">
+                  Elige o crea uno
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
                 {COLOR_ORDER.map((c) => {
                   const pal = MARBLE_PALETTE[c];
                   const takenByHuman = humanUsedColors.has(c);
-                  const selected = localPlayer.color === c;
+                  const selected = !localHasCustom && localPlayer.color === c;
                   return (
                     <button
                       key={c}
                       type="button"
                       disabled={takenByHuman}
-                      onClick={() => onPickColor(c)}
+                      title={pal.nameEs}
+                      onClick={() => onPickColor(c, null)}
                       aria-label={`Elegir color ${pal.nameEs}`}
                       className={`w-7 h-7 sm:w-6 sm:h-6 rounded-full transition-transform cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed ${
                         selected
-                          ? 'ring-2 ring-stone-900 ring-offset-2 scale-105'
+                          ? 'ring-2 ring-stone-900 ring-offset-1 scale-105'
                           : 'border border-stone-900/20 hover:scale-110'
                       }`}
                       style={{ backgroundColor: pal.hex }}
                     />
                   );
                 })}
+                <label
+                  title="Crear color personalizado"
+                  className={`relative w-7 h-7 sm:w-6 sm:h-6 rounded-full cursor-pointer flex items-center justify-center transition-transform shrink-0 ${
+                    localHasCustom
+                      ? 'ring-2 ring-stone-900 ring-offset-1 scale-105'
+                      : 'border border-stone-900/25 hover:scale-110'
+                  }`}
+                  style={
+                    localHasCustom
+                      ? {
+                          backgroundColor: localPalette.hex,
+                          color: localPalette.textOnColor,
+                        }
+                      : {
+                          background:
+                            'conic-gradient(from 0deg, #EF4444, #F59E0B, #10B981, #3B82F6, #8B5CF6, #EC4899, #EF4444)',
+                        }
+                  }
+                >
+                  <input
+                    type="color"
+                    aria-label="Crear color personalizado"
+                    value={localPlayer.customHex ?? localPalette.hex}
+                    onChange={(e) =>
+                      onPickColor(localPlayer.color, e.target.value)
+                    }
+                    className="sr-only"
+                  />
+                  {localHasCustom ? (
+                    <Pipette className="w-3 h-3 pointer-events-none" />
+                  ) : (
+                    <span className="w-3.5 h-3.5 rounded-full bg-white/95 text-stone-900 flex items-center justify-center pointer-events-none shadow-2xs">
+                      <Plus className="w-2.5 h-2.5 stroke-[2.5]" />
+                    </span>
+                  )}
+                </label>
               </div>
             </div>
           )}

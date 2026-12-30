@@ -16,6 +16,7 @@ import {
   COLOR_ORDER,
   HOLES_PER_ARM,
   MARBLES_PER_PLAYER,
+  normalizeHexColor,
 } from './types';
 
 export const DEFAULT_RULES: GameRulesConfig = {
@@ -71,17 +72,24 @@ export function createInitialPlayers(
   hostName = 'Jugador 1',
   hostId = 'host-local',
   fillWithBots = true,
+  hostColor?: MarbleColorId,
+  hostCustomHex?: string | null,
 ): PlayerState[] {
   const count = Math.max(2, Math.min(8, targetPlayerCount));
   const armSlots = assignArmsForPlayers(count, arms);
   const players: PlayerState[] = [];
+
+  const resolvedHostColor = hostColor ?? COLOR_ORDER[0];
+  const resolvedHostCustomHex = normalizeHexColor(hostCustomHex);
+  const botPalette = COLOR_ORDER.filter((c) => c !== resolvedHostColor);
 
   for (let i = 0; i < count; i++) {
     const isHost = i === 0;
     players.push({
       id: isHost ? hostId : `bot-${i}`,
       name: isHost ? hostName : `Bot ${i + 1}`,
-      color: COLOR_ORDER[i],
+      color: isHost ? resolvedHostColor : botPalette[i - 1] ?? COLOR_ORDER[i],
+      customHex: isHost ? resolvedHostCustomHex : null,
       armIndex: armSlots[i],
       isBot: !isHost && fillWithBots,
       isHost,
@@ -663,6 +671,7 @@ export function applyMoveInState(
       seq,
       playerId: currentPlayer.id,
       playerColor: currentPlayer.color,
+      playerCustomHex: currentPlayer.customHex ?? null,
       diceValue: state.diceValue,
       move,
       capturedMarble: capturedInfo,

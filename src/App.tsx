@@ -7,6 +7,7 @@ import {
   applyMoveInState,
   chooseBotMove,
   createGameState,
+  createInitialPlayers,
   getDistinctTacticalMoves,
   rollDiceInState,
 } from './game/engine';
@@ -18,6 +19,7 @@ import type {
   GameState,
   MarbleColorId,
 } from './game/types';
+import { normalizeHexColor } from './game/types';
 import { FirestoreMultiplayerClient } from './net/firestoreMultiplayer';
 import {
   loadSavedHostRooms,
@@ -68,6 +70,8 @@ export default function App() {
 
   const [previewArms, setPreviewArms] = useState<BoardArms>(6);
   const [previewFinish, setPreviewFinish] = useState<BoardFinish>('birch');
+  const [preferredColor, setPreferredColor] = useState<MarbleColorId>('red');
+  const [preferredCustomHex, setPreferredCustomHex] = useState<string | null>(null);
 
   const [gameState, setGameState] = useState<GameState>(() =>
     createGameState({
@@ -131,24 +135,66 @@ export default function App() {
   }, [screen, paused, gameState.status]);
 
   // Update 3D preview board while on Title screen
-  const handlePreviewArmsChange = useCallback((arms: BoardArms) => {
-    setPreviewArms(arms);
-    setGameState((prev) => {
-      if (prev.roomCode !== 'LOCAL') return prev;
-      return createGameState({
-        roomCode: 'LOCAL',
-        targetPlayerCount: arms,
-        boardArmsMode: arms,
-        boardFinish: prev.boardFinish,
-        status: 'lobby',
+  const handlePreviewArmsChange = useCallback(
+    (arms: BoardArms) => {
+      setPreviewArms(arms);
+      setGameState((prev) => {
+        if (prev.roomCode !== 'LOCAL') return prev;
+        const players = createInitialPlayers(
+          arms,
+          arms,
+          playerName.trim() || 'Tú',
+          'local-p1',
+          true,
+          preferredColor,
+          preferredCustomHex,
+        );
+        return createGameState({
+          roomCode: 'LOCAL',
+          targetPlayerCount: arms,
+          boardArmsMode: arms,
+          boardFinish: prev.boardFinish,
+          players,
+          status: 'lobby',
+        });
       });
-    });
-  }, []);
+    },
+    [playerName, preferredColor, preferredCustomHex],
+  );
 
   const handlePreviewFinishChange = useCallback((finish: BoardFinish) => {
     setPreviewFinish(finish);
     setGameState((prev) => ({ ...prev, boardFinish: finish }));
   }, []);
+
+  const handlePreferredColorChange = useCallback(
+    (color: MarbleColorId, customHex: string | null) => {
+      const normalized = normalizeHexColor(customHex);
+      setPreferredColor(color);
+      setPreferredCustomHex(normalized);
+      setGameState((prev) => {
+        if (prev.roomCode !== 'LOCAL') return prev;
+        const players = createInitialPlayers(
+          prev.targetPlayerCount,
+          prev.boardArms,
+          playerName.trim() || 'Tú',
+          'local-p1',
+          true,
+          color,
+          normalized,
+        );
+        return createGameState({
+          roomCode: 'LOCAL',
+          targetPlayerCount: prev.targetPlayerCount,
+          boardArmsMode: prev.boardArmsMode,
+          boardFinish: prev.boardFinish,
+          players,
+          status: 'lobby',
+        });
+      });
+    },
+    [playerName],
+  );
 
   // Ensure Firestore multiplayer client & voice manager are instantiated on demand
   const ensureNetwork = useCallback(() => {
@@ -294,21 +340,31 @@ export default function App() {
     setIsOnline(false);
     setRoomError(null);
     const name = playerName.trim() || 'Tú';
+    const targetCount = previewArms === 8 ? 4 : Math.min(4, previewArms);
+    const players = createInitialPlayers(
+      targetCount,
+      previewArms,
+      name,
+      'local-p1',
+      true,
+      preferredColor,
+      preferredCustomHex,
+    );
     const fresh = createGameState({
       roomCode: 'LOCAL',
-      targetPlayerCount: previewArms === 8 ? 4 : Math.min(4, previewArms),
+      targetPlayerCount: targetCount,
       boardArmsMode: previewArms,
       boardFinish: previewFinish,
+      players,
       status: 'playing',
     });
-    fresh.players[0].name = name;
     fresh.statusMessage = `Turno de ${name}`;
     setLocalPlayerId(fresh.players[0].id);
     setGameState(fresh);
     setPaused(false);
     setShowRules(false);
     setScreen('playing');
-  }, [playerName, previewArms, previewFinish]);
+  }, [playerName, previewArms, previewFinish, preferredColor, preferredCustomHex]);
 
   const handleCreateOnlineRoom = useCallback(async () => {
     setRoomError(null);
@@ -320,9 +376,11 @@ export default function App() {
       mp.send({
         type: 'room:create',
         playerName: resolvedName,
-        targetPlayerCount: 4,
-        boardArmsMode: 'auto',
+        targetPlayerCount: previewArms === 3 ? 3 : 4,
+        boardArmsMode: previewArms === 3 ? 3 : 'auto',
         boardFinish: previewFinish,
+        preferredColor,
+        customHex: preferredCustomHex,
       });
     } catch (err) {
       setConnecting(false);
@@ -330,7 +388,14 @@ export default function App() {
         err instanceof Error ? err.message : 'No se pudo crear la sala online.',
       );
     }
-  }, [ensureNetwork, playerName, previewFinish]);
+  }, [
+    ensureNetwork,
+    playerName,
+    previewArms,
+    previewFinish,
+    preferredColor,
+    preferredCustomHex,
+  ]);
 
   const handleJoinOnlineRoom = useCallback(
     async (code: string) => {
@@ -398,10 +463,26 @@ export default function App() {
         targetPlayerCount: previewArms,
         boardArmsMode: previewArms,
         boardFinish: previewFinish,
+        players: createInitialPlayers(
+          previewArms,
+          previewArms,
+          playerName.trim() || 'Tú',
+          'local-p1',
+          true,
+          preferredColor,
+          preferredCustomHex,
+        ),
         status: 'lobby',
       }),
     );
-  }, [isOnline, previewArms, previewFinish]);
+  }, [
+    isOnline,
+    previewArms,
+    previewFinish,
+    playerName,
+    preferredColor,
+    preferredCustomHex,
+  ]);
 
   const handleUpdateLobbySettings = useCallback(
     (patch: {
@@ -417,9 +498,16 @@ export default function App() {
   );
 
   const handlePickColor = useCallback(
-    (color: MarbleColorId) => {
+    (color: MarbleColorId, customHex?: string | null) => {
+      const normalized = normalizeHexColor(customHex);
+      setPreferredColor(color);
+      setPreferredCustomHex(normalized);
       if (!isOnline) return;
-      mpRef.current?.send({ type: 'room:pick_color', color });
+      mpRef.current?.send({
+        type: 'room:pick_color',
+        color,
+        customHex: normalized,
+      });
     },
     [isOnline],
   );
@@ -443,20 +531,40 @@ export default function App() {
     if (isOnline) {
       mpRef.current?.send({ type: 'room:restart' });
     } else {
+      const name = playerName.trim() || 'Tú';
+      const players = createInitialPlayers(
+        gameState.players.length,
+        gameState.boardArms,
+        name,
+        'local-p1',
+        true,
+        preferredColor,
+        preferredCustomHex,
+      );
       const fresh = createGameState({
         roomCode: 'LOCAL',
         targetPlayerCount: gameState.players.length,
         boardArmsMode: gameState.boardArmsMode,
         boardFinish: gameState.boardFinish,
         rules: gameState.rules,
+        players,
         status: 'playing',
       });
-      fresh.players[0].name = playerName.trim() || 'Tú';
-      fresh.statusMessage = `Turno de ${fresh.players[0].name}`;
+      fresh.statusMessage = `Turno de ${name}`;
       setLocalPlayerId(fresh.players[0].id);
       setGameState(fresh);
     }
-  }, [isOnline, gameState.players.length, gameState.boardArmsMode, gameState.boardFinish, gameState.rules, playerName]);
+  }, [
+    isOnline,
+    gameState.players.length,
+    gameState.boardArms,
+    gameState.boardArmsMode,
+    gameState.boardFinish,
+    gameState.rules,
+    playerName,
+    preferredColor,
+    preferredCustomHex,
+  ]);
 
   const handleRollDice = useCallback(() => {
     if (screen !== 'playing' || paused || gameState.status !== 'playing') return;
@@ -611,8 +719,11 @@ export default function App() {
           initialJoinCode={initialParams.current.joinCode}
           previewArms={previewArms}
           previewFinish={previewFinish}
+          preferredColor={preferredColor}
+          preferredCustomHex={preferredCustomHex}
           onPreviewArmsChange={handlePreviewArmsChange}
           onPreviewFinishChange={handlePreviewFinishChange}
+          onPreferredColorChange={handlePreferredColorChange}
           onQuickPlay={handleQuickPlay}
           onCreateOnlineRoom={handleCreateOnlineRoom}
           onJoinOnlineRoom={handleJoinOnlineRoom}

@@ -1,5 +1,5 @@
 import type { MarbleColorId } from '../game/types';
-import { MARBLE_PALETTE } from '../game/types';
+import { getHexLuminance, resolvePlayerPalette } from '../game/types';
 
 export function TitleEmblem() {
   return (
@@ -90,16 +90,20 @@ const PIP_POSITIONS: Record<number, Array<[number, number]>> = {
 export function DieFaceSvg({
   value,
   color,
+  customHex,
   size = 30,
 }: {
   value: number;
   color: MarbleColorId;
+  customHex?: string | null;
   size?: number;
 }) {
-  const palette = MARBLE_PALETTE[color];
+  const palette = resolvePlayerPalette(color, customHex);
   const pips = PIP_POSITIONS[value] ?? PIP_POSITIONS[1];
   const borderStroke =
-    color === 'white' ? 'rgba(28, 25, 23, 0.28)' : 'rgba(255, 255, 255, 0.26)';
+    getHexLuminance(palette.hex) > 0.62
+      ? 'rgba(28, 25, 23, 0.28)'
+      : 'rgba(255, 255, 255, 0.26)';
 
   return (
     <svg

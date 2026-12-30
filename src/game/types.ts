@@ -1,6 +1,30 @@
-export type BoardArms = 4 | 5 | 6 | 8;
+export type BoardArms = 3 | 4 | 5 | 6 | 8;
 
-export type BoardFinish = 'birch' | 'acrylic' | 'walnut';
+export type BoardFinish =
+  | 'birch'
+  | 'walnut'
+  | 'acrylic'
+  | 'slate'
+  | 'emerald'
+  | 'cobalt'
+  | 'terracotta';
+
+export interface BoardFinishOption {
+  id: BoardFinish;
+  label: string;
+  swatchHex: string;
+  isDark: boolean;
+}
+
+export const BOARD_FINISH_OPTIONS: BoardFinishOption[] = [
+  { id: 'birch', label: 'Madera', swatchHex: '#D9BE94', isDark: false },
+  { id: 'walnut', label: 'Nogal', swatchHex: '#533827', isDark: true },
+  { id: 'acrylic', label: 'Acrílico', swatchHex: '#F3F2EE', isDark: false },
+  { id: 'slate', label: 'Pizarra', swatchHex: '#2C333D', isDark: true },
+  { id: 'emerald', label: 'Esmeralda', swatchHex: '#1B5E46', isDark: true },
+  { id: 'cobalt', label: 'Marino', swatchHex: '#1E3A68', isDark: true },
+  { id: 'terracotta', label: 'Caoba', swatchHex: '#8E3E2E', isDark: true },
+];
 
 export type MarbleColorId =
   | 'red'
@@ -10,10 +34,16 @@ export type MarbleColorId =
   | 'white'
   | 'black'
   | 'orange'
-  | 'purple';
+  | 'purple'
+  | 'turquoise'
+  | 'pink'
+  | 'emerald'
+  | 'crimson'
+  | 'gold'
+  | 'indigo';
 
 export interface ColorPaletteEntry {
-  id: MarbleColorId;
+  id: MarbleColorId | 'custom';
   nameEs: string;
   hex: string;
   coreHex: string;
@@ -64,6 +94,86 @@ export const MARBLE_PALETTE: Record<MarbleColorId, ColorPaletteEntry> = {
     ringHex: '#22C55E',
     textOnColor: '#FFFFFF',
   },
+  purple: {
+    id: 'purple',
+    nameEs: 'Morado',
+    hex: '#7C3AED',
+    coreHex: '#C4B5FD',
+    pipHex: '#F5F3FF',
+    laneHex: '#7C3AED',
+    ringHex: '#8B5CF6',
+    textOnColor: '#FFFFFF',
+  },
+  orange: {
+    id: 'orange',
+    nameEs: 'Naranja',
+    hex: '#EA580C',
+    coreHex: '#FDBA74',
+    pipHex: '#FFF7ED',
+    laneHex: '#EA580C',
+    ringHex: '#F97316',
+    textOnColor: '#FFFFFF',
+  },
+  turquoise: {
+    id: 'turquoise',
+    nameEs: 'Turquesa',
+    hex: '#0D9488',
+    coreHex: '#99F6E4',
+    pipHex: '#F0FDFA',
+    laneHex: '#0F766E',
+    ringHex: '#14B8A6',
+    textOnColor: '#FFFFFF',
+  },
+  pink: {
+    id: 'pink',
+    nameEs: 'Rosa',
+    hex: '#DB2777',
+    coreHex: '#FBCFE8',
+    pipHex: '#FDF2F8',
+    laneHex: '#BE185D',
+    ringHex: '#EC4899',
+    textOnColor: '#FFFFFF',
+  },
+  emerald: {
+    id: 'emerald',
+    nameEs: 'Esmeralda',
+    hex: '#059669',
+    coreHex: '#A7F3D0',
+    pipHex: '#ECFDF5',
+    laneHex: '#047857',
+    ringHex: '#10B981',
+    textOnColor: '#FFFFFF',
+  },
+  crimson: {
+    id: 'crimson',
+    nameEs: 'Vino',
+    hex: '#9F1239',
+    coreHex: '#FDA4AF',
+    pipHex: '#FFF1F2',
+    laneHex: '#881337',
+    ringHex: '#E11D48',
+    textOnColor: '#FFFFFF',
+  },
+  gold: {
+    id: 'gold',
+    nameEs: 'Dorado',
+    hex: '#B45309',
+    coreHex: '#FDE68A',
+    pipHex: '#FFFBEB',
+    laneHex: '#92400E',
+    ringHex: '#D97706',
+    textOnColor: '#FFFFFF',
+  },
+  indigo: {
+    id: 'indigo',
+    nameEs: 'Índigo',
+    hex: '#4338CA',
+    coreHex: '#A5B4FC',
+    pipHex: '#EEF2FF',
+    laneHex: '#3730A3',
+    ringHex: '#6366F1',
+    textOnColor: '#FFFFFF',
+  },
   white: {
     id: 'white',
     nameEs: 'Blanco',
@@ -84,26 +194,6 @@ export const MARBLE_PALETTE: Record<MarbleColorId, ColorPaletteEntry> = {
     ringHex: '#334155',
     textOnColor: '#FFFFFF',
   },
-  orange: {
-    id: 'orange',
-    nameEs: 'Naranja',
-    hex: '#EA580C',
-    coreHex: '#FDBA74',
-    pipHex: '#FFF7ED',
-    laneHex: '#EA580C',
-    ringHex: '#F97316',
-    textOnColor: '#FFFFFF',
-  },
-  purple: {
-    id: 'purple',
-    nameEs: 'Morado',
-    hex: '#7C3AED',
-    coreHex: '#C4B5FD',
-    pipHex: '#F5F3FF',
-    laneHex: '#7C3AED',
-    ringHex: '#8B5CF6',
-    textOnColor: '#FFFFFF',
-  },
 };
 
 export const COLOR_ORDER: MarbleColorId[] = [
@@ -111,11 +201,123 @@ export const COLOR_ORDER: MarbleColorId[] = [
   'blue',
   'yellow',
   'green',
+  'purple',
+  'orange',
+  'turquoise',
+  'pink',
+  'emerald',
+  'crimson',
+  'gold',
+  'indigo',
   'white',
   'black',
-  'orange',
-  'purple',
 ];
+
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
+
+export function normalizeHexColor(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const withHash = trimmed.startsWith('#') ? trimmed : `#${trimmed}`;
+  if (!HEX_COLOR_RE.test(withHash)) return null;
+  return withHash.toUpperCase();
+}
+
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  return `#${clampByte(r).toString(16).padStart(2, '0')}${clampByte(g)
+    .toString(16)
+    .padStart(2, '0')}${clampByte(b).toString(16).padStart(2, '0')}`.toUpperCase();
+}
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function mixRgb(
+  a: [number, number, number],
+  b: [number, number, number],
+  t: number,
+): string {
+  return rgbToHex(
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  );
+}
+
+/** WCAG relative luminance (0..1) for automatic contrast of pips and button text */
+export function getHexLuminance(hex: string): number {
+  const [r8, g8, b8] = parseHexRgb(hex);
+  const toLin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * toLin(r8) + 0.7152 * toLin(g8) + 0.0722 * toLin(b8);
+}
+
+export function createCustomPaletteEntry(rawHex: string): ColorPaletteEntry {
+  const hex = normalizeHexColor(rawHex) ?? '#0EA5E9';
+  const rgb = parseHexRgb(hex);
+  const lum = getHexLuminance(hex);
+  const isLight = lum > 0.48;
+
+  const coreHex = isLight
+    ? mixRgb(rgb, [30, 41, 59], 0.35)
+    : mixRgb(rgb, [255, 255, 255], 0.56);
+  const laneHex = isLight
+    ? mixRgb(rgb, [28, 25, 23], 0.14)
+    : mixRgb(rgb, [15, 23, 42], 0.08);
+  const ringHex = isLight
+    ? mixRgb(rgb, [28, 25, 23], 0.22)
+    : mixRgb(rgb, [255, 255, 255], 0.18);
+
+  return {
+    id: 'custom',
+    nameEs: 'Personalizado',
+    hex,
+    coreHex,
+    pipHex: isLight ? '#1C1917' : '#FFFFFF',
+    laneHex,
+    ringHex,
+    textOnColor: isLight ? '#1C1917' : '#FFFFFF',
+  };
+}
+
+export function resolvePlayerPalette(
+  colorOrPlayer:
+    | MarbleColorId
+    | Pick<PlayerState, 'color' | 'customHex'>
+    | null
+    | undefined,
+  explicitCustomHex?: string | null,
+): ColorPaletteEntry {
+  if (!colorOrPlayer) return MARBLE_PALETTE.red;
+  if (typeof colorOrPlayer === 'string') {
+    const custom = normalizeHexColor(explicitCustomHex);
+    if (custom) return createCustomPaletteEntry(custom);
+    return MARBLE_PALETTE[colorOrPlayer] ?? MARBLE_PALETTE.red;
+  }
+  const custom = normalizeHexColor(explicitCustomHex ?? colorOrPlayer.customHex);
+  if (custom) return createCustomPaletteEntry(custom);
+  return MARBLE_PALETTE[colorOrPlayer.color] ?? MARBLE_PALETTE.red;
+}
+
+export function getPlayerColorKey(
+  player: Pick<PlayerState, 'color' | 'customHex'> | null | undefined,
+): string {
+  if (!player) return 'red';
+  const custom = normalizeHexColor(player.customHex);
+  return custom ? `custom:${custom}` : player.color;
+}
 
 export const MARBLES_PER_PLAYER = 5;
 export const HOLES_PER_ARM = 14;
@@ -140,6 +342,7 @@ export interface PlayerState {
   id: string;
   name: string;
   color: MarbleColorId;
+  customHex?: string | null;
   armIndex: number;
   isBot: boolean;
   isHost: boolean;
@@ -175,6 +378,7 @@ export interface LastMoveEvent {
   seq: number;
   playerId: string;
   playerColor: MarbleColorId;
+  playerCustomHex?: string | null;
   diceValue: number;
   move: MoveOption;
   capturedMarble: {

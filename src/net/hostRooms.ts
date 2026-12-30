@@ -16,7 +16,7 @@ const MAX_SAVED_ROOMS = 12;
 const ROOM_CODE_RE = /^[A-Z0-9]{5}$/;
 
 function isValidArms(val: unknown): val is BoardArms {
-  return val === 4 || val === 5 || val === 6 || val === 8;
+  return val === 3 || val === 4 || val === 5 || val === 6 || val === 8;
 }
 
 function isValidStatus(val: unknown): val is GameState['status'] {
