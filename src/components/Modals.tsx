@@ -1,4 +1,4 @@
-import { RotateCcw, Trophy, X } from 'lucide-react';
+import { Lightbulb, RotateCcw, Trophy, X } from 'lucide-react';
 import type { GameState } from '../game/types';
 import { MARBLE_PALETTE, resolvePlayerPalette } from '../game/types';
 
@@ -6,14 +6,20 @@ export function PauseModal({
   onResume,
   onRestart,
   onReturnTitle,
+  onOpenTips,
   canRestart,
+  isOnline = false,
   isOnlineHost = false,
+  roomCode,
 }: {
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
+  onOpenTips?: () => void;
   canRestart: boolean;
+  isOnline?: boolean;
   isOnlineHost?: boolean;
+  roomCode?: string;
 }) {
   return (
     <div className="fixed inset-0 z-30 bg-stone-950/40 flex items-center justify-center p-4">
@@ -49,6 +55,16 @@ export function PauseModal({
           >
             Continuar partida
           </button>
+          {onOpenTips && (
+            <button
+              type="button"
+              onClick={onOpenTips}
+              className="w-full h-11 rounded-xl bg-amber-50 border border-amber-300/90 text-amber-950 text-sm font-semibold hover:bg-amber-100 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Lightbulb className="w-4 h-4" />
+              Ver guía de botones
+            </button>
+          )}
           {canRestart && (
             <button
               type="button"
@@ -66,11 +82,16 @@ export function PauseModal({
           >
             Volver al inicio
           </button>
-          {isOnlineHost && (
+          {isOnlineHost ? (
             <p className="text-[11px] text-center text-stone-500 leading-snug pt-0.5">
               Tu sala seguirá guardada en Mis salas para volver cuando quieras.
             </p>
-          )}
+          ) : isOnline && roomCode ? (
+            <p className="text-[11px] text-center text-stone-500 leading-snug pt-0.5">
+              Si sales, un Bot cuidará tu lugar y podrás volver con el código{' '}
+              <span className="font-mono font-semibold text-stone-700">{roomCode}</span>.
+            </p>
+          ) : null}
         </div>
       </div>
     </div>

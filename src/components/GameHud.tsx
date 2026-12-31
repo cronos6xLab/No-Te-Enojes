@@ -270,6 +270,7 @@ export function GameHud({
           <div className="pointer-events-auto relative flex items-center gap-1 sm:gap-1.5 shrink-0 sm:order-2">
           <button
             type="button"
+            data-tip="hud-camera"
             tabIndex={-1}
             onClick={(e) => {
               e.currentTarget.blur();
@@ -286,6 +287,7 @@ export function GameHud({
           {isOnline && (
             <button
               type="button"
+              data-tip="hud-voice"
               tabIndex={-1}
               onClick={(e) => {
                 e.currentTarget.blur();
@@ -340,6 +342,7 @@ export function GameHud({
 
           <button
             type="button"
+            data-tip="hud-resync"
             tabIndex={-1}
             disabled={resyncing}
             onClick={(e) => {
@@ -352,6 +355,8 @@ export function GameHud({
           >
             <RefreshCw className={`w-4 h-4 ${resyncing ? 'animate-spin' : ''}`} />
           </button>
+
+          <div data-tip="hud-rules-pause" className="flex items-center gap-1 sm:gap-1.5">
 
           <button
             type="button"
@@ -398,6 +403,7 @@ export function GameHud({
           >
             <Pause className="w-4 h-4" />
           </button>
+          </div>
 
           {/* Compact Voice Popover safely contained inside mobile & desktop viewports */}
           {isOnline && showVoicePopover && (
@@ -611,7 +617,10 @@ export function GameHud({
         </button>
 
         {!dockCollapsed && (
-          <div className="pointer-events-auto w-full max-w-[920px] bg-[#faf8f4]/96 backdrop-blur-xs border border-stone-900/12 rounded-2xl shadow-md px-3 py-2.5 sm:px-3.5 sm:py-3 flex flex-col gap-2">
+          <div
+            data-tip="hud-dock"
+            className="pointer-events-auto w-full max-w-[920px] bg-[#faf8f4]/96 backdrop-blur-xs border border-stone-900/12 rounded-2xl shadow-md px-3 py-2.5 sm:px-3.5 sm:py-3 flex flex-col gap-2"
+          >
             {/* Move Choices Row (clearly highlights all possible plays + links hover with 3D trajectories) */}
             {canChooseMove && (
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 thin-scroll">

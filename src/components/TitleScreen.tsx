@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Pipette, Play, Plus, Trash2, Users, X } from 'lucide-react';
+import { ArrowRight, HelpCircle, Pipette, Play, Plus, Trash2, Users, X } from 'lucide-react';
 import type { BoardArms, BoardFinish, MarbleColorId } from '../game/types';
 import {
   BOARD_FINISH_OPTIONS,
@@ -29,6 +29,7 @@ interface TitleScreenProps {
   savedRooms: SavedHostRoom[];
   deletingRoomCode: string | null;
   onDeleteSavedRoom: (code: string) => void;
+  onOpenTips?: () => void;
   errorMessage: string | null;
   connecting: boolean;
 }
@@ -62,6 +63,7 @@ export function TitleScreen({
   savedRooms,
   deletingRoomCode,
   onDeleteSavedRoom,
+  onOpenTips,
   errorMessage,
   connecting,
 }: TitleScreenProps) {
@@ -92,9 +94,22 @@ export function TitleScreen({
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-end lg:justify-between p-3 sm:p-5 lg:p-8 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pb-8">
       <div className="w-full max-w-[440px] mx-auto lg:mx-0 lg:my-auto lg:max-w-[390px] pointer-events-auto">
         <div className="bg-[#faf8f4]/95 backdrop-blur-xs border border-stone-900/12 rounded-2xl shadow-lg p-4 sm:p-6 lg:p-7 max-h-[68dvh] lg:max-h-[calc(100dvh-5rem)] overflow-y-auto thin-scroll">
-          <TitleEmblem />
+          <div className="flex items-start justify-between gap-2">
+            <TitleEmblem />
+            {onOpenTips && (
+              <button
+                type="button"
+                onClick={onOpenTips}
+                aria-label="Ver guía de botones"
+                title="Ver tips de ayuda"
+                className="w-8 h-8 rounded-lg border border-stone-300/80 bg-white/90 text-stone-500 hover:text-stone-900 hover:bg-white transition-colors flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
+            )}
+          </div>
 
-          <div className="mt-4 sm:mt-5 space-y-2.5">
+          <div data-tip="title-name" className="mt-4 sm:mt-5 space-y-2.5">
             <div>
               <label
                 htmlFor="player-name-input"
@@ -134,7 +149,7 @@ export function TitleScreen({
           </div>
 
           {/* Primary Actions */}
-          <div className="mt-4 flex flex-col gap-2">
+          <div data-tip="title-actions" className="mt-4 flex flex-col gap-2">
             <button
               type="button"
               data-start="true"
@@ -186,32 +201,37 @@ export function TitleScreen({
           {showJoin && (
             <form
               onSubmit={handleJoinSubmit}
-              className="mt-3.5 pt-3.5 border-t border-stone-200 flex gap-2"
+              className="mt-3.5 pt-3.5 border-t border-stone-200 space-y-2"
             >
-              <label htmlFor="room-code-input" className="sr-only">
-                Código de sala
-              </label>
-              <input
-                id="room-code-input"
-                type="text"
-                maxLength={5}
-                autoCapitalize="characters"
-                autoCorrect="off"
-                value={joinCode}
-                onChange={(e) => {
-                  setJoinCode(e.target.value.toUpperCase());
-                  setLocalError(null);
-                }}
-                placeholder="CÓDIGO"
-                className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white border border-stone-300 font-mono text-base sm:text-sm tracking-[0.2em] uppercase text-stone-900 placeholder:text-stone-400 placeholder:tracking-normal focus:outline-none focus:border-stone-900"
-              />
-              <button
-                type="submit"
-                disabled={connecting}
-                className="h-11 px-4 rounded-xl bg-stone-900 text-white text-sm font-semibold hover:bg-stone-800 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
-              >
-                {connecting ? 'Entrando…' : 'Entrar'}
-              </button>
+              <div className="flex gap-2">
+                <label htmlFor="room-code-input" className="sr-only">
+                  Código de sala
+                </label>
+                <input
+                  id="room-code-input"
+                  type="text"
+                  maxLength={5}
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  value={joinCode}
+                  onChange={(e) => {
+                    setJoinCode(e.target.value.toUpperCase());
+                    setLocalError(null);
+                  }}
+                  placeholder="CÓDIGO"
+                  className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white border border-stone-300 font-mono text-base sm:text-sm tracking-[0.2em] uppercase text-stone-900 placeholder:text-stone-400 placeholder:tracking-normal focus:outline-none focus:border-stone-900"
+                />
+                <button
+                  type="submit"
+                  disabled={connecting}
+                  className="h-11 px-4 rounded-xl bg-stone-900 text-white text-sm font-semibold hover:bg-stone-800 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+                >
+                  {connecting ? 'Entrando…' : 'Entrar'}
+                </button>
+              </div>
+              <p className="text-[11px] text-stone-500 leading-snug">
+                ¿Te saliste de una partida? Escribe el mismo código para recuperar tu lugar.
+              </p>
             </form>
           )}
 
@@ -327,7 +347,7 @@ export function TitleScreen({
           )}
 
           {/* Minimalist live 3D board & color showcase switcher */}
-          <div className="mt-4 sm:mt-5 pt-4 border-t border-stone-200/90 space-y-3">
+          <div data-tip="title-customize" className="mt-4 sm:mt-5 pt-4 border-t border-stone-200/90 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-stone-500">
                 Brazos

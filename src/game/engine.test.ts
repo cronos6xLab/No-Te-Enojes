@@ -20,6 +20,7 @@ import {
   getTrackLength,
   getValidMoves,
   kickPlayerInState,
+  reclaimSeatInPlayingState,
   rollDiceInState,
 } from './engine';
 import {
@@ -526,4 +527,75 @@ test('each main marble color has a distinct capture animation style and CaptureV
   assert.equal(mgr.group.children.length, 0);
   mgr.dispose();
 });
+
+test('players who leave or are replaced mid-game can rejoin and reclaim their exact seat, marbles, and turn with the room code', () => {
+  let state = createGameState({
+    roomCode: 'REJ01',
+    targetPlayerCount: 4,
+    status: 'playing',
+  });
+  // Seat two human players: Host (slot 0) and Sofia (slot 1), plus two bots (slots 2 & 3)
+  state.players[1] = {
+    ...state.players[1],
+    id: 'seat-sofia',
+    name: 'Sofia',
+    isBot: false,
+    isHost: false,
+  };
+  state.marbles = state.marbles.map((m) =>
+    m.playerId === 'bot-1'
+      ? { ...m, id: `sofia-m${m.marbleIndex}`, playerId: 'seat-sofia' }
+      : m,
+  );
+  // Advance one of Sofia's marbles onto the track so we verify exact marble state survives leave -> rejoin
+  state.marbles = state.marbles.map((m) =>
+    m.id === 'sofia-m0' ? { ...m, zone: 'track', index: 22 } : m,
+  );
+
+  // 1. Sofia leaves / is replaced by a Bot mid-game -> formerPlayerId & formerPlayerName preserved
+  const kicked = kickPlayerInState(state, 'seat-sofia', 'bot-left-sofia');
+  assert.ok(kicked);
+  assert.equal(kicked.state.players[1].isBot, true);
+  assert.equal(kicked.state.players[1].formerPlayerId, 'seat-sofia');
+  assert.equal(kicked.state.players[1].formerPlayerName, 'Sofia');
+
+  // 2. Sofia rejoins from the SAME browser (matching formerPlayerId) -> reclaims exact slot 1 & marble on track[22]
+  const sameDevice = reclaimSeatInPlayingState(kicked.state, 'seat-sofia', 'Sofia');
+  assert.ok(sameDevice);
+  assert.equal(sameDevice.seatIndex, 1);
+  assert.equal(sameDevice.reclaimedOwnSeat, true);
+  assert.equal(sameDevice.state.players[1].id, 'seat-sofia');
+  assert.equal(sameDevice.state.players[1].isBot, false);
+  assert.equal(sameDevice.state.players[1].color, state.players[1].color);
+  const reclaimedMarble = sameDevice.state.marbles.find((m) => m.id === 'sofia-m0')!;
+  assert.equal(reclaimedMarble.playerId, 'seat-sofia');
+  assert.equal(reclaimedMarble.zone, 'track');
+  assert.equal(reclaimedMarble.index, 22);
+  assert.match(sameDevice.state.statusMessage, /Sofia volvió a la partida/);
+
+  // 3. Sofia switches to another browser/phone (new seat ID) but enters her name "sofia" -> still reclaims slot 1!
+  const newDevice = reclaimSeatInPlayingState(kicked.state, 'seat-sofia-phone', '  sofia  ');
+  assert.ok(newDevice);
+  assert.equal(newDevice.seatIndex, 1);
+  assert.equal(newDevice.reclaimedOwnSeat, true);
+  assert.equal(newDevice.state.players[1].id, 'seat-sofia-phone');
+  assert.equal(
+    newDevice.state.marbles.filter((m) => m.playerId === 'seat-sofia-phone').length,
+    MARBLES_PER_PLAYER,
+  );
+
+  // 4. Another family member ("Luis") enters the code while Bot slots remain -> takes over an available Bot seat
+  const luisJoin = reclaimSeatInPlayingState(sameDevice.state, 'seat-luis', 'Luis');
+  assert.ok(luisJoin);
+  assert.equal(luisJoin.seatIndex, 2);
+  assert.equal(luisJoin.reclaimedOwnSeat, false);
+  assert.equal(luisJoin.state.players[2].isBot, false);
+  assert.match(luisJoin.state.statusMessage, /Luis se unió a la partida/);
+
+  // 5. Fill the last Bot slot -> subsequent rejoin returns null (match is full)
+  const fourthJoin = reclaimSeatInPlayingState(luisJoin.state, 'seat-elena', 'Elena');
+  assert.ok(fourthJoin);
+  assert.equal(reclaimSeatInPlayingState(fourthJoin.state, 'seat-extra', 'Extra'), null);
+});
+
 

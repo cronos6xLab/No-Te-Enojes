@@ -398,6 +398,9 @@ export interface PlayerState {
   captures: number;
   finishedCount: number;
   finishOrder: number | null;
+  /** Preserved when a human leaves or is replaced by a Bot mid-game so they can reclaim their exact seat */
+  formerPlayerId?: string | null;
+  formerPlayerName?: string | null;
 }
 
 export interface GameRulesConfig {

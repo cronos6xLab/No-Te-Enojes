@@ -30,6 +30,7 @@ import {
   createInitialPlayers,
   createMarblesForPlayers,
   kickPlayerInState,
+  reclaimSeatInPlayingState,
   rollDiceInState,
   syncPlayerArms,
 } from '../game/engine';
@@ -554,14 +555,35 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
           return state;
         }
 
-        if (state.status !== 'lobby') {
+        if (state.status === 'finished') {
           throw new UserFacingRoomError(
-            'Esta partida ya comenzó. Pide un código nuevo para unirte.',
+            'Esta partida ya terminó. Pide un código nuevo para jugar.',
           );
         }
 
         if (memberUids.length >= 8) {
           throw new UserFacingRoomError('La sala ya alcanzó el máximo de 8 jugadores.');
+        }
+
+        // Mid-game rejoin: reclaim former seat (by ID or name) or take over an open Bot slot!
+        if (state.status === 'playing') {
+          const reclaimed = reclaimSeatInPlayingState(state, uid, guestName);
+          if (!reclaimed) {
+            throw new UserFacingRoomError(
+              'La partida ya está llena y no hay lugares disponibles.',
+            );
+          }
+
+          tx.update(roomRef, {
+            memberUids: [...memberUids, uid],
+            players: reclaimed.state.players,
+            marbles: reclaimed.state.marbles,
+            validMoves: reclaimed.state.validMoves,
+            statusMessage: reclaimed.state.statusMessage,
+            updatedAt: serverTimestamp(),
+          });
+
+          return reclaimed.state;
         }
 
         const nextPlayers = state.players.map((p) => ({ ...p }));
@@ -692,6 +714,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
         const nextHostUid =
           raw.hostUid === uid ? remaining[0] : String(raw.hostUid);
         const replacementBotId = `bot-left-${uid.slice(0, 8)}`;
+        const leavingPlayer = state.players.find((p) => p.id === uid);
 
         const nextPlayers = state.players.map((p, idx) => {
           if (p.id === uid) {
@@ -702,6 +725,8 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
               isBot: true,
               isHost: false,
               connected: true,
+              formerPlayerId: state.status === 'playing' ? p.id : null,
+              formerPlayerName: state.status === 'playing' ? p.name : null,
             };
           }
           return {
@@ -717,15 +742,25 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
                 m.playerId === uid ? { ...m, playerId: replacementBotId } : m,
               );
 
+        const nextValidMoves =
+          state.status === 'playing'
+            ? state.validMoves.map((mv) =>
+                mv.capturesPlayerId === uid
+                  ? { ...mv, capturesPlayerId: replacementBotId }
+                  : mv,
+              )
+            : state.validMoves;
+
         tx.update(roomRef, {
           hostUid: nextHostUid,
           memberUids: remaining,
           players: nextPlayers,
           marbles: nextMarbles,
+          validMoves: nextValidMoves,
           statusMessage:
             state.status === 'playing'
-              ? 'Un jugador salió · Bot tomó su lugar'
-              : 'Un jugador salió de la sala',
+              ? `${leavingPlayer?.name ?? 'Un jugador'} salió · Bot cuida su lugar`
+              : `${leavingPlayer?.name ?? 'Un jugador'} salió de la sala`,
           updatedAt: serverTimestamp(),
         });
       });
@@ -904,6 +939,7 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
           memberUids: remaining,
           players: result.state.players,
           marbles: result.state.marbles,
+          validMoves: result.state.validMoves,
           statusMessage: result.state.statusMessage,
           updatedAt: serverTimestamp(),
         });
@@ -1337,6 +1373,12 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
         this.emit({ type: 'rtc:roster', members });
       },
       (error) => {
+        if (this.activeRoomCode !== code) return;
+        const errCode = (error as { code?: string } | null)?.code;
+        if (errCode === 'permission-denied') {
+          this.latestVoiceRoster = [];
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, voiceColPath);
       },
     );
@@ -1402,6 +1444,11 @@ export class FirestoreMultiplayerClient implements MultiplayerTransport {
         }
       },
       (error) => {
+        if (this.activeRoomCode !== code) return;
+        const errCode = (error as { code?: string } | null)?.code;
+        if (errCode === 'permission-denied') {
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, signalsColPath);
       },
     );

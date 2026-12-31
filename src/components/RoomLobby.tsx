@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Copy,
   Headphones,
+  HelpCircle,
   Link2,
   LogOut,
   Mic,
@@ -56,6 +57,7 @@ interface RoomLobbyProps {
   onToggleDeafen: () => void;
   resyncing?: boolean;
   onResyncRoom: () => void;
+  onOpenTips?: () => void;
 }
 
 export function RoomLobby({
@@ -73,6 +75,7 @@ export function RoomLobby({
   onToggleDeafen,
   resyncing = false,
   onResyncRoom,
+  onOpenTips,
 }: RoomLobbyProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -135,7 +138,7 @@ export function RoomLobby({
       >
         {/* Room Code & Name Header */}
         <div className="flex items-start justify-between gap-2.5">
-          <div className="min-w-0 flex-1">
+          <div data-tip="lobby-code" className="min-w-0 flex-1">
             {editingRoomName && isHost ? (
               <form
                 onSubmit={(e) => {
@@ -285,6 +288,17 @@ export function RoomLobby({
                 </>
               )}
             </button>
+            {onOpenTips && (
+              <button
+                type="button"
+                onClick={onOpenTips}
+                aria-label="Ver guía de la sala"
+                title="Ver tips de ayuda"
+                className="w-9 h-9 rounded-lg border border-stone-300/80 bg-white text-stone-600 hover:text-stone-900 hover:bg-stone-100 flex items-center justify-center cursor-pointer"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               disabled={resyncing}
@@ -319,7 +333,7 @@ export function RoomLobby({
         >
 
         {/* Player Count Selector (auto-adapts 3D board!) */}
-        <div className="space-y-3 pt-4 border-t border-stone-200">
+        <div data-tip="lobby-settings" className="space-y-3 pt-4 border-t border-stone-200">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-stone-800">
               Cantidad de jugadores
@@ -627,7 +641,7 @@ export function RoomLobby({
         </div>
 
         {/* Real-time WebRTC Voice Chat Strip */}
-        <div className="pt-4 border-t border-stone-200 space-y-2">
+        <div data-tip="lobby-voice" className="pt-4 border-t border-stone-200 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-stone-800">
               Chat de voz · {voice.members.length} en llamada

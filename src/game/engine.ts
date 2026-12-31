@@ -897,6 +897,8 @@ export function kickPlayerInState(
           isBot: true,
           isHost: false,
           connected: true,
+          formerPlayerId: state.status === 'playing' ? p.id : null,
+          formerPlayerName: state.status === 'playing' ? p.name : null,
         }
       : p,
   );
@@ -910,6 +912,15 @@ export function kickPlayerInState(
             : m,
         );
 
+  const nextValidMoves =
+    state.status === 'playing'
+      ? state.validMoves.map((mv) =>
+          mv.capturesPlayerId === targetPlayerId
+            ? { ...mv, capturesPlayerId: replacementBotId }
+            : mv,
+        )
+      : state.validMoves;
+
   const statusMessage =
     state.status === 'playing'
       ? `${target.name} fue expulsado · Bot tomó su lugar`
@@ -920,10 +931,105 @@ export function kickPlayerInState(
       ...state,
       players: nextPlayers,
       marbles: nextMarbles,
+      validMoves: nextValidMoves,
       statusMessage,
     },
     kickedPlayer: target,
     replacementBotId,
+  };
+}
+
+export interface ReclaimSeatResult {
+  state: GameState;
+  seatIndex: number;
+  reclaimedOwnSeat: boolean;
+  replacedBotId: string;
+}
+
+/**
+ * Allows a player who left or disconnected mid-game (or a newcomer joining an open Bot slot)
+ * to enter an active 'playing' match using the room code, seamlessly reclaiming their exact
+ * marbles and turn state without disturbing the rest of the board.
+ *
+ * Seat priority:
+ * 1. Exact formerPlayerId match (same device/browser returning)
+ * 2. Case-insensitive formerPlayerName match (player returning from another browser/phone)
+ * 3. First available Bot seat
+ */
+export function reclaimSeatInPlayingState(
+  state: GameState,
+  playerId: string,
+  playerName: string,
+): ReclaimSeatResult | null {
+  if (state.status !== 'playing') return null;
+
+  const cleanName = playerName.trim().slice(0, 18) || 'Invitado';
+  const normalizedTarget = cleanName.toLowerCase();
+
+  let seatIndex = state.players.findIndex(
+    (p) => p.isBot && p.formerPlayerId === playerId,
+  );
+  let reclaimedOwnSeat = seatIndex >= 0;
+
+  if (seatIndex === -1) {
+    seatIndex = state.players.findIndex(
+      (p) =>
+        p.isBot &&
+        typeof p.formerPlayerName === 'string' &&
+        p.formerPlayerName.trim().toLowerCase() === normalizedTarget,
+    );
+    reclaimedOwnSeat = seatIndex >= 0;
+  }
+
+  if (seatIndex === -1) {
+    seatIndex = state.players.findIndex((p) => p.isBot);
+    reclaimedOwnSeat = false;
+  }
+
+  if (seatIndex === -1) return null;
+
+  const targetSeat = state.players[seatIndex];
+  const replacedBotId = targetSeat.id;
+
+  const nextPlayers = state.players.map((p, idx) =>
+    idx === seatIndex
+      ? {
+          ...p,
+          id: playerId,
+          name: cleanName,
+          isBot: false,
+          connected: true,
+          formerPlayerId: null,
+          formerPlayerName: null,
+        }
+      : p,
+  );
+
+  const nextMarbles = state.marbles.map((m) =>
+    m.playerId === replacedBotId ? { ...m, playerId } : m,
+  );
+
+  const nextValidMoves = state.validMoves.map((mv) =>
+    mv.capturesPlayerId === replacedBotId
+      ? { ...mv, capturesPlayerId: playerId }
+      : mv,
+  );
+
+  const statusMessage = reclaimedOwnSeat
+    ? `${cleanName} volvió a la partida`
+    : `${cleanName} se unió a la partida`;
+
+  return {
+    state: {
+      ...state,
+      players: nextPlayers,
+      marbles: nextMarbles,
+      validMoves: nextValidMoves,
+      statusMessage,
+    },
+    seatIndex,
+    reclaimedOwnSeat,
+    replacedBotId,
   };
 }
 

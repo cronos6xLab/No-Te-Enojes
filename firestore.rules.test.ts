@@ -201,4 +201,5 @@ test('firestore.rules enforces all 12 Dirty Dozen security invariants statically
   assert.match(rules, /\/databases\/\$\(database\)\/documents\/rooms\/\$\(roomCode\)/);
   assert.match(rules, /get\(roomPath\(roomCode\)\)/);
   assert.match(rules, /isSeatInRoom\(roomCode,/);
+  assert.match(rules, /isRejoinPlayingAction\(\)/);
 });

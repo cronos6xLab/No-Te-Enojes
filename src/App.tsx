@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
+import { GuidedTipsPopover } from './components/GuidedTipsPopover';
 import { PauseModal, RulesModal, VictoryModal } from './components/Modals';
 import { RoomLobby } from './components/RoomLobby';
 import { TitleScreen } from './components/TitleScreen';
@@ -35,6 +36,12 @@ import { VoiceChatManager } from './net/voiceChat';
 import type { VoiceStatusSnapshot } from './net/voiceChat';
 import { BoardViewport } from './scene/BoardViewport';
 import type { CameraPreset } from './scene/BoardViewport';
+import {
+  getTipStepsForTour,
+  isTipTourSeen,
+  markTipTourSeen,
+  type TipTourId,
+} from './utils/onboardingTips';
 
 type ScreenMode = 'title' | 'lobby' | 'playing';
 
@@ -109,6 +116,7 @@ export default function App() {
   );
   const [deletingRoomCode, setDeletingRoomCode] = useState<string | null>(null);
   const [resyncing, setResyncing] = useState(false);
+  const [activeTipTour, setActiveTipTour] = useState<TipTourId | null>(null);
 
   const mpRef = useRef<FirestoreMultiplayerClient | null>(null);
   const voiceRef = useRef<VoiceChatManager | null>(null);
@@ -143,6 +151,43 @@ export default function App() {
     }
     document.body.dataset.state = bodyState;
   }, [screen, paused, gameState.status]);
+
+  // First-time guided popup tips: auto-show once per screen (title, lobby, playing)
+  useEffect(() => {
+    if (initialParams.current.autostart) return;
+    if (paused || showRules || gameState.status === 'finished') return;
+
+    const tourId: TipTourId = screen;
+    if (isTipTourSeen(tourId)) {
+      setActiveTipTour((prev) => (prev && prev !== tourId ? null : prev));
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (tourId === 'playing') {
+        setDockCollapsed(false);
+      }
+      setActiveTipTour(tourId);
+    }, 320);
+
+    return () => clearTimeout(timer);
+  }, [screen, paused, showRules, gameState.status]);
+
+  const handleCloseTips = useCallback(() => {
+    setActiveTipTour((prev) => {
+      if (prev) markTipTourSeen(prev);
+      return null;
+    });
+  }, []);
+
+  const handleOpenTipsForCurrentScreen = useCallback(() => {
+    setPaused(false);
+    setShowRules(false);
+    if (screen === 'playing') {
+      setDockCollapsed(false);
+    }
+    setActiveTipTour(screen);
+  }, [screen]);
 
   // Update 3D preview board while on Title screen
   const handlePreviewArmsChange = useCallback(
@@ -647,6 +692,7 @@ export default function App() {
         target?.tagName === 'TEXTAREA' ||
         target?.isContentEditable;
       if (inInput) return;
+      if (activeTipTour) return;
 
       if (screen === 'title') {
         const inButton = target?.tagName === 'BUTTON';
@@ -704,10 +750,20 @@ export default function App() {
     handleSelectMove,
     handleCycleCamera,
     handleToggleSound,
+    activeTipTour,
   ]);
 
   const localPlayer = gameState.players.find((p) => p.id === localPlayerId);
   const canRestart = !isOnline || Boolean(localPlayer?.isHost);
+  const isLocalHost = Boolean(localPlayer?.isHost);
+
+  const activeTipSteps = useMemo(
+    () =>
+      activeTipTour
+        ? getTipStepsForTour(activeTipTour, { isOnline, isHost: isLocalHost })
+        : [],
+    [activeTipTour, isOnline, isLocalHost],
+  );
 
   return (
     <main className="relative w-full h-full overflow-hidden">
@@ -747,6 +803,7 @@ export default function App() {
           savedRooms={savedRooms}
           deletingRoomCode={deletingRoomCode}
           onDeleteSavedRoom={handleDeleteSavedRoom}
+          onOpenTips={handleOpenTipsForCurrentScreen}
           errorMessage={roomError}
           connecting={connecting}
         />
@@ -768,6 +825,7 @@ export default function App() {
           onToggleDeafen={() => voiceRef.current?.toggleDeafen()}
           resyncing={resyncing}
           onResyncRoom={handleResyncRoom}
+          onOpenTips={handleOpenTipsForCurrentScreen}
         />
       )}
 
@@ -806,8 +864,11 @@ export default function App() {
           onResume={() => setPaused(false)}
           onRestart={handleRestartMatch}
           onReturnTitle={handleLeaveToTitle}
+          onOpenTips={handleOpenTipsForCurrentScreen}
           canRestart={canRestart}
-          isOnlineHost={isOnline && Boolean(localPlayer?.isHost)}
+          isOnline={isOnline}
+          isOnlineHost={isOnline && isLocalHost}
+          roomCode={gameState.roomCode}
         />
       )}
 
@@ -821,6 +882,14 @@ export default function App() {
           onReturnTitle={handleLeaveToTitle}
         />
       )}
+
+      {/* First-time & on-demand contextual popup tips */}
+      <GuidedTipsPopover
+        steps={activeTipSteps}
+        open={Boolean(activeTipTour) && !paused && !showRules && gameState.status !== 'finished'}
+        onFinish={handleCloseTips}
+        onDismiss={handleCloseTips}
+      />
     </main>
   );
 }

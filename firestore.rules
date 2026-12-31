@@ -250,6 +250,24 @@ service cloud.firestore {
         ]);
     }
 
+    function isRejoinPlayingAction() {
+      return existing().status == 'playing' &&
+        incoming().status == 'playing' &&
+        incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+        incoming().memberUids.hasAll(existing().memberUids) &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().players.size() == existing().players.size() &&
+        incoming().marbles.size() == existing().marbles.size() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'memberUids',
+          'players',
+          'marbles',
+          'validMoves',
+          'statusMessage',
+          'updatedAt'
+        ]);
+    }
+
     function isHostLobbySettingsAction() {
       return existing().status == 'lobby' &&
         incoming().status == 'lobby' &&
@@ -369,6 +387,7 @@ service cloud.firestore {
           'memberUids',
           'players',
           'marbles',
+          'validMoves',
           'statusMessage',
           'updatedAt'
         ]);
@@ -402,6 +421,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isJoinLobbyAction() ||
+          isRejoinPlayingAction() ||
           isHostLobbySettingsAction() ||
           isMemberPickColorAction() ||
           isHostStartMatchAction() ||
